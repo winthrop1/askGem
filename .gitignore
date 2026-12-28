@@ -1,5 +1,7 @@
 # Environment variables
 .env
+# Personal daily brief profile (see brief_profile.example.md)
+brief_profile.md
 .env.local
 .env.*.local
 

@@ -15,6 +15,7 @@ A friendly AI-powered Telegram bot that answers questions in group chats using G
 - **Conversation memory** — remembers the last 5 messages for context
 - **Multi-model support** — cycle between 3 Gemini models with `/model`
 - **On-demand market summary** — global indices, crypto, top headlines, AI commentary via `/marketsummary`
+- **Curated daily brief** — only the news that matters to you, with why it matters, via `/brief` or every morning (see [Daily Brief](#daily-brief))
 - **Owner-only** — the bot auto-leaves any group it was not added to by you
 - **Group-only** — responds to @mentions in groups, ignores DMs
 
@@ -160,3 +161,24 @@ askgem/
 - [Google GenAI SDK](https://github.com/googleapis/python-genai) — Gemini models with search grounding
 - [yfinance](https://github.com/ranaroussi/yfinance) — global index data via Yahoo Finance
 - [python-dotenv](https://github.com/theskumar/python-dotenv) — environment variable management
+
+## Daily Brief
+
+`/brief` posts a short, curated brief instead of a list of headlines. It works like a small briefing staff:
+
+1. **Collect:** free RSS feeds (CNA, Business Times, BBC, the Federal Reserve) plus Newsdata.io headlines.
+2. **Group:** reports of the same story from different outlets are merged. Stories covered widely, or by an official source, start higher.
+3. **Score:** one Gemini call rates every story 1–5 against your profile and keeps only what matters.
+4. **Read:** the bot fetches the full article for each top story, so details aren't guessed from a headline.
+5. **Write:** one Gemini call writes each item as what happened, why it matters to you, and what to watch.
+
+That's two Gemini calls a day, inside the free tier. If Gemini fails, the bot posts the most-covered headlines instead.
+
+### Setup
+
+1. Copy `brief_profile.example.md` to `brief_profile.md` and make it about you. It's in `.gitignore`, so it stays off GitHub. The scorer judges every story against this file.
+2. Optional: set `BRIEF_CHAT_ID` (and `BRIEF_TIME`, default `07:30` Singapore time) in `.env` to get the brief every morning.
+3. Check the feeds: `python daily_brief.py --check-feeds` prints how many stories each feed returns. Edit `FEEDS` in `daily_brief.py` to add or remove sources.
+4. Try it without Telegram: `python daily_brief.py --dry-run`.
+
+**Hosting note:** the morning job only runs while the bot process is awake. A free host that sleeps when idle can miss it; an always-on machine (such as a Raspberry Pi) won't.

@@ -3,6 +3,7 @@ askGem - AI-powered Telegram group assistant with Google Gemini.
 Responds to @mentions in group chats with search-grounded answers.
 Supports multiple Gemini models (cycle with /model).
 On-demand market summary via /marketsummary.
+Curated daily brief via /brief, and every morning when BRIEF_CHAT_ID is set.
 
 Runs in webhook mode when WEBHOOK_URL is set (production on Render),
 otherwise falls back to long polling (local development).
@@ -16,9 +17,12 @@ import logging
 import os
 import re
 from collections import deque
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
+
+import daily_brief
 from google import genai
 from google.genai import types
 from telegram import ChatMember, Update
@@ -78,6 +82,10 @@ INDEX_REGIONS: list[tuple[str, list[str]]] = [
     ("🇬🇧🇪🇺 Europe",       ["FTSE 100", "DAX", "CAC 40"]),
     ("🌏 Asia-Pacific",    ["Nikkei 225", "Hang Seng", "STI", "SSE"]),
 ]
+
+# Daily brief config (on-demand via /brief, scheduled when BRIEF_CHAT_ID is set)
+BRIEF_CHAT_ID = os.getenv("BRIEF_CHAT_ID", "")
+BRIEF_TIME = os.getenv("BRIEF_TIME", "07:30")  # Singapore time, 24-hour HH:MM
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -355,6 +363,72 @@ async def market_summary_command(update: Update, context: ContextTypes.DEFAULT_T
 
 
 # ---------------------------------------------------------------------------
+# Daily brief
+# ---------------------------------------------------------------------------
+
+
+def market_lines(indices: dict[str, dict | None], crypto: dict[str, dict]) -> list[str]:
+    """Plain-text market data for the brief's writer."""
+    lines = [
+        f"{name}: {d['close']:,.2f} ({d['change_pct']:+.2f}%)"
+        for name, d in indices.items()
+        if d
+    ]
+    lines += [
+        f"{name}: ${d['price']:,.2f} ({d['change_pct']:+.2f}% in 24h)"
+        for name, d in crypto.items()
+    ]
+    return lines
+
+
+async def _build_brief() -> list[str]:
+    indices, crypto = await asyncio.gather(
+        asyncio.to_thread(fetch_indices),
+        asyncio.to_thread(fetch_crypto),
+    )
+    return await asyncio.to_thread(
+        daily_brief.generate_brief, gemini_client, market_lines(indices, crypto)
+    )
+
+
+async def brief_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the /brief command."""
+    message = update.message
+    if not message:
+        return
+    status_msg = await message.reply_text("🗞️ Putting together your brief, this takes a minute…")
+    try:
+        parts = await _build_brief()
+        await status_msg.delete()
+        for part in parts:
+            await message.reply_text(part, parse_mode="HTML", disable_web_page_preview=True)
+    except Exception as e:
+        logger.error("Error generating daily brief: %s", e, exc_info=True)
+        await status_msg.edit_text("❌ Failed to build the brief. Please try again later.")
+
+
+async def scheduled_brief(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Post the brief to BRIEF_CHAT_ID every morning."""
+    try:
+        parts = await _build_brief()
+        for part in parts:
+            await context.bot.send_message(
+                chat_id=int(BRIEF_CHAT_ID),
+                text=part,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+    except Exception as e:
+        logger.error("Scheduled daily brief failed: %s", e, exc_info=True)
+
+
+def parse_brief_time(value: str) -> datetime.time:
+    """'07:30' -> 07:30 Singapore time. Raises ValueError on a bad value."""
+    hour, minute = (int(x) for x in value.split(":"))
+    return datetime.time(hour, minute, tzinfo=ZoneInfo("Asia/Singapore"))
+
+
+# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
@@ -487,7 +561,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         "  /start         - This welcome message\n"
         "  /status        - Show current model\n"
         "  /model         - Switch to next model\n"
-        "  /marketsummary - Get today's global market summary\n\n"
+        "  /marketsummary - Get today's global market summary\n"
+        "  /brief         - Get today's curated news brief\n\n"
         "Let's chat!"
     )
     await update.message.reply_text(welcome)
@@ -682,6 +757,10 @@ def main() -> None:
             "marketsummary", market_summary_command, filters=filters.ChatType.GROUPS
         )
     )
+    # /brief makes two Gemini calls and several feed requests — groups only, like /marketsummary
+    application.add_handler(
+        CommandHandler("brief", brief_command, filters=filters.ChatType.GROUPS)
+    )
     application.add_handler(
         MessageHandler(
             filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND,
@@ -692,6 +771,18 @@ def main() -> None:
     application.add_handler(
         ChatMemberHandler(on_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER)
     )
+
+    # Morning brief (needs the job-queue extra of python-telegram-bot)
+    if BRIEF_CHAT_ID:
+        if application.job_queue is None:
+            logger.error(
+                "BRIEF_CHAT_ID is set but the job queue is missing. "
+                'Install python-telegram-bot[webhooks,job-queue].'
+            )
+        else:
+            brief_time = parse_brief_time(BRIEF_TIME)
+            application.job_queue.run_daily(scheduled_brief, time=brief_time, name="daily_brief")
+            logger.info("Daily brief scheduled at %s Singapore time", BRIEF_TIME)
 
     # Webhook mode in production (WEBHOOK_URL set), long polling for local dev
     run_mode = resolve_run_mode(
