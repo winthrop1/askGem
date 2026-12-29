@@ -5,7 +5,7 @@
  *   3. A story at or above the bar (9 out of 10) is sent if two outlets or an official source report it.
  * Large price moves are sent straight from the price data.
  */
-import { BRIEFING_STANDARD } from "./text";
+import { BRIEFING_STANDARD, SIGN_OFF } from "./text";
 import { alertsFor, HOUR } from "./alerts";
 import {
   EXAMPLE_PROFILE,
@@ -155,6 +155,7 @@ export function alertMessage(e: Event): string {
     e.why ? `➜ ${escapeHtml(e.why)}` : "",
     links,
     `<i>Score ${e.score}/10: impact ${e.impact}, relevance ${e.relevance}, novelty ${e.novelty}</i>`,
+    SIGN_OFF,
   ]
     .filter(Boolean)
     .join("\n");
