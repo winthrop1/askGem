@@ -1,8 +1,20 @@
-# askGem - AI-Powered Telegram Group Assistant
+# askGem
+
+A Telegram assistant for group chats. Mention it and it answers using Gemini and live web search. It also posts a daily 8 am news brief and breaking-news alerts.
+
+![askGem's daily brief in Telegram](assets/daily-brief.png)
+
+**Status**: running
+
+Built with TypeScript, Cloudflare Workers, the Gemini API (free models) and Tavily search. Run it: see [`worker/README.md`](./worker/README.md).
+
+---
+
+## Original Python version (retired)
+
+The first version was a Python bot, kept in this folder for reference. It is no longer used.
 
 A friendly AI-powered Telegram bot that answers questions in group chats using Google Gemini with real-time web search grounding. Mention your bot in any group chat and get search-backed answers. It also produces an on-demand market summary covering global indices, crypto prices, top business headlines, and AI-generated commentary.
-
-**Status**: Ready for deployment ✅
 
 **Quick Links:**
 - ⚡ [Quick Start (5 min)](./QUICKSTART.md) — Get running in minutes
