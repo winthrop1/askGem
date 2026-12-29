@@ -25,11 +25,11 @@ max_batch_timeout = 0
 max_concurrency = 1
 max_retries = 1
 
-# 23:45 UTC = 7:45 am Singapore: build the daily brief. 00:00 UTC = 8:00 am: post it.
+# 23:30 UTC = 7:30 am Singapore: start building the daily brief. 00:00 UTC = 8:00 am: post it.
 # 01:00 UTC = 9:00 am: check the Telegram webhook. Every 15 minutes: breaking news.
 # (The free plan allows 5 schedules per account.)
 [triggers]
-crons = ["45 23 * * *", "0 0 * * *", "0 1 * * *", "*/15 * * * *"]
+crons = ["30 23 * * *", "0 0 * * *", "0 1 * * *", "*/15 * * * *"]
 
 [vars]
 # Gemini models, tried in order. News and the brief use the first list, other questions the second.

@@ -1,7 +1,7 @@
 /**
  * The news brief.
  *   1. Collect: RSS feeds plus Newsdata.io headlines, with reports of the same event merged.
- *   2. Pick (one model call): choose stories for each section and ask for up to 10 web searches.
+ *   2. Pick (one model call): choose stories for each section and ask for a few web searches.
  *   3. Read: fetch the start of each chosen article and run the searches.
  *   4. Write (one model call): the model returns the words as JSON.
  * The layout, the links and the prices are put together here, so the model can't add a link we
@@ -687,65 +687,62 @@ export async function collectClusters(newsdataKey: string | undefined, now: Date
   return { clusters: capClusters(groupStories(dropLeftOut(dropOld(stories, now.getTime())))), perSource };
 }
 
-export async function writeBrief(opts: {
+// The brief is made in stages so that each can run on its own: a free Worker may make only 50 web
+// requests in one run, and the whole brief needs more than that.
+
+export type Picked =
+  | { ok: true; picks: Pick[]; searches: Search[]; model: string }
+  | { ok: false; why: string };
+
+/** Stage 1: the model chooses the stories and what to search for. */
+export async function pickStories(opts: {
   ask: AskFn;
   profile: string;
   clusters: Cluster[];
-  perSource: Record<string, number>;
-  marketLines?: () => Promise<string[]>;
-  search?: SearchFn;
-  maxSearches?: number;
-  now?: Date;
-  fetchImpl?: FetchLike;
-}): Promise<BriefResult> {
-  const now = opts.now ?? new Date();
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const date = briefDate(now);
-  const { clusters, perSource } = opts;
-  const maxSearches = opts.search ? (opts.maxSearches ?? 10) : 0;
-  const models: string[] = [];
-  let searches = 0;
-  const marketLines = opts.marketLines ? await opts.marketLines().catch(() => [] as string[]) : [];
-  const done = (html: string, usedAi: boolean, note?: string): BriefResult => ({
-    html,
-    usedAi,
-    models,
-    storyCount: clusters.length,
-    perSource,
-    searches,
-    ...(note ? { note } : {}),
-  });
-  const fallback = (note: string) => done(fallbackBrief(clusters, date, marketLines), false, note);
-  if (!clusters.length) return done(`☀️ <b>Daily Brief · ${date}</b>\n\nNo news sources answered today.`, false, "no stories");
-
-  const ids = new Set(clusters.map((c) => `c${c.id}`));
+  maxSearches: number;
+  date: string;
+}): Promise<Picked> {
+  const ids = new Set(opts.clusters.map((c) => `c${c.id}`));
   const picked = await opts.ask({
-    ...buildPickPrompt(opts.profile, clusters, maxSearches, date),
+    ...buildPickPrompt(opts.profile, opts.clusters, opts.maxSearches, opts.date),
     maxTokens: 16384,
     thinking: "low",
-    accept: (t) => parsePicks(t, ids, maxSearches).picks.length > 0,
+    accept: (t) => parsePicks(t, ids, opts.maxSearches).picks.length > 0,
   });
-  if (!picked.ok) return fallback(`picking failed: ${picked.why}`);
-  models.push(picked.provider);
-  const { picks, searches: queries } = parsePicks(picked.text, ids, maxSearches);
+  if (!picked.ok) return { ok: false, why: picked.why };
+  return { ok: true, ...parsePicks(picked.text, ids, opts.maxSearches), model: picked.provider };
+}
 
+/** Stage 2: read the chosen stories' articles. */
+export async function readPicks(clusters: Cluster[], picks: Pick[], fetchImpl: FetchLike = fetch): Promise<Map<string, string>> {
   const items = new Map(clusters.map((c) => [`c${c.id}`, toItem(c)]));
-  const [articles, extra] = await Promise.all([
-    readArticles(picks.map((p) => items.get(p.id) as Item), fetchImpl),
-    opts.search ? runSearches(queries, opts.search) : Promise.resolve([] as Item[]),
-  ]);
-  searches = opts.search ? queries.length : 0;
+  return readArticles(picks.map((p) => items.get(p.id) as Item), fetchImpl);
+}
+
+/** Stage 4: write the brief from everything gathered. Falls back to headlines. */
+export async function composeBrief(opts: {
+  ask: AskFn;
+  profile: string;
+  clusters: Cluster[];
+  picks: Pick[];
+  articles: Map<string, string>;
+  extra: Item[];
+  marketLines: string[];
+  date: string;
+}): Promise<{ html: string; usedAi: boolean; model?: string; note?: string }> {
+  const { clusters, picks, extra, marketLines, date } = opts;
+  const items = new Map(clusters.map((c) => [`c${c.id}`, toItem(c)]));
   for (const i of extra) items.set(i.id, i);
+  const fallback = (note: string) => ({ html: fallbackBrief(clusters, date, marketLines), usedAi: false, note });
 
   const written = await opts.ask({
-    ...buildWritingPrompt(opts.profile, picks, items, extra, articles, marketLines, date),
+    ...buildWritingPrompt(opts.profile, picks, items, extra, opts.articles, marketLines, date),
     maxTokens: 24576,
     thinking: "low",
     accept: (t) => parseDraft(t, items) !== null,
   });
   if (!written.ok) return fallback(`writing failed: ${written.why}`);
-  models.push(written.provider);
   const draft = parseDraft(written.text, items);
   if (!draft) return fallback("the writer's answer couldn't be read");
-  return done(renderBrief(draft, items, marketLines, date), true);
+  return { html: renderBrief(draft, items, marketLines, date), usedAi: true, model: written.provider };
 }

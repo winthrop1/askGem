@@ -170,10 +170,25 @@ export async function drain(w: World) {
     const body = w.queued.shift();
     await worker.queue({ messages: [{ body, ack: () => undefined }] } as unknown as MessageBatch<unknown>, w.env);
   }
-  if (w.storage.alarmAt !== null) {
+  await alarms(w);
+}
+
+/** Run the Durable Object's alarm until nothing is left, counting the web requests of each run. */
+export async function alarms(w: World): Promise<number[]> {
+  const runs: number[] = [];
+  const inner = globalThis.fetch;
+  while (w.storage.alarmAt !== null) {
     w.storage.alarmAt = null;
+    let requests = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      requests++;
+      return inner(input, init);
+    });
     await (w.env.STORE.get(w.env.STORE.idFromName("main")) as unknown as AskGemStore).alarm();
+    vi.stubGlobal("fetch", inner);
+    runs.push(requests);
   }
+  return runs;
 }
 
 /** Telegram delivers an update to the webhook, then the answer step runs. */
@@ -194,6 +209,7 @@ export async function cron(w: World, expression: string) {
   const c = ctx();
   await worker.scheduled({ cron: expression } as ScheduledController, w.env, c.ctx);
   await Promise.all(c.waits);
+  return alarms(w);
 }
 
 let updateId = 1;

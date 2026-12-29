@@ -3,9 +3,9 @@
  * Durable Object gets 30 s of CPU per request, and a free Worker gets 10 ms.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "./env";
-import type { Store } from "./store";
-import { briefNow, buildBrief, postBrief } from "./jobs";
+import { ownerId, type Env } from "./env";
+import { dayKey, type Store } from "./store";
+import { briefStep, postBrief, postTestBrief, type BuildStep } from "./jobs";
 import { checkBreaking } from "./breaking";
 import { telegram } from "./telegram";
 
@@ -13,6 +13,15 @@ interface Row {
   v: string;
   /** Expiry, ms since epoch. */
   exp?: number;
+}
+
+/** The brief being made. One at a time: a newer request replaces an older one. */
+interface BriefJob {
+  id: number;
+  step: BuildStep | "post" | "report";
+  /** Set for a test run: it is posted when built, and this chat hears if it fails. */
+  testChat?: number;
+  why?: string;
 }
 
 export class AskGemStore extends DurableObject<Env> {
@@ -69,31 +78,70 @@ export class AskGemStore extends DurableObject<Env> {
     return asStore(this);
   }
 
-  async buildBrief(): Promise<{ built: boolean; stories: number; perSource: Record<string, number>; note?: string }> {
-    return buildBrief(this.env, this.local());
+  /** 7:30 am: start building. Each step is a separate run of the alarm. */
+  async startBrief(): Promise<void> {
+    await this.queue({ id: Date.now(), step: "pick" });
   }
 
-  async postBrief(force = false): Promise<{ sent: boolean; reason?: string }> {
-    return postBrief(this.env, this.local(), { force });
-  }
-
-  /** Ask for a test brief. It is built by the alarm, so questions aren't held up behind it. */
+  /** A test brief. It is built by the alarm too, so questions aren't held up behind it. */
   async requestBriefNow(chatId: number): Promise<void> {
-    await this.ctx.storage.put<Row>("briefnow", { v: String(chatId) });
+    await this.queue({ id: Date.now(), step: "pick", testChat: chatId });
+  }
+
+  /** 8 am: post today's brief, or note that it should go out as soon as it is built. */
+  async postBrief(): Promise<{ sent: boolean; reason?: string }> {
+    const result = await postBrief(this.env, this.local());
+    if (result.reason === "not built yet") {
+      await this.save("brief:due", dayKey(new Date()), 86400);
+      if (!(await this.read("brief:job"))) await this.startBrief();
+    }
+    return result;
+  }
+
+  private async queue(job: BriefJob): Promise<void> {
+    // The hour's limit stops a run that was cut off from blocking the next one.
+    await this.save("brief:job", JSON.stringify(job), 3600);
     await this.ctx.storage.setAlarm(Date.now());
   }
 
+  /** Move a job on, unless a newer request has taken its place. */
+  private async advance(job: BriefJob): Promise<void> {
+    const current = await this.read("brief:job");
+    if (current && (JSON.parse(current) as BriefJob).id === job.id) await this.queue(job);
+  }
+
+  // Every step, the post and any error message are separate runs, because each run gets its own
+  // allowance of 50 web requests.
   async alarm(): Promise<void> {
-    const chatId = await this.read("briefnow");
-    if (!chatId) return;
-    await this.remove("briefnow"); // first, so a failure is never retried on its own
+    const saved = await this.read("brief:job");
+    if (!saved) return;
+    const job = JSON.parse(saved) as BriefJob;
+    const due = (await this.read("brief:due")) === dayKey(new Date());
     try {
-      await briefNow(this.env, this.local());
+      if (job.step === "post") {
+        await this.remove("brief:job");
+        if (due) {
+          await this.remove("brief:due");
+          await postBrief(this.env, this.local());
+        } else {
+          await postTestBrief(this.env, this.local());
+        }
+      } else if (job.step === "report") {
+        await this.remove("brief:job");
+        const bot = await telegram(this.env);
+        await bot.api.sendMessage(job.testChat ?? ownerId(this.env), `The brief failed. ${job.why}`);
+      } else {
+        const next = await briefStep(this.env, this.local(), job.step);
+        const post = job.testChat !== undefined || (await this.read("brief:due")) === dayKey(new Date());
+        if (next) await this.advance({ ...job, step: next });
+        else if (post) await this.advance({ ...job, step: "post" });
+        else await this.remove("brief:job");
+      }
     } catch (err) {
-      console.error("test brief failed", err);
+      console.error("brief failed at", job.step, err);
+      if (job.step === "report") return;
       const why = err instanceof Error ? `${err.name}: ${err.message}`.slice(0, 200) : "unknown error";
-      const bot = await telegram(this.env);
-      await bot.api.sendMessage(chatId, `The test brief failed. ${why}`);
+      await this.queue({ ...job, step: "report", why });
     }
   }
 

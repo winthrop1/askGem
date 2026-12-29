@@ -1,6 +1,20 @@
 /** The daily brief: built at 7:45 am Singapore, posted at 8:00. Runs inside the Durable Object. */
 import { alertsFor, HOUR } from "./alerts";
-import { EXAMPLE_PROFILE, collectClusters, writeBrief, type AskFn, type BriefResult } from "./brief";
+import {
+  EXAMPLE_PROFILE,
+  briefDate,
+  collectClusters,
+  composeBrief,
+  fallbackBrief,
+  pickStories,
+  readPicks,
+  runSearches,
+  type AskFn,
+  type Cluster,
+  type Item,
+  type Pick,
+  type Search,
+} from "./brief";
 import { newsChat, type Env } from "./env";
 import { providersForLane } from "./lanes";
 import { askWithFallback } from "./llm";
@@ -53,14 +67,26 @@ export interface SavedBrief {
   note?: string;
 }
 
-export async function buildBrief(
-  env: Env,
-  store: Store,
-  opts: { now?: Date; fetchImpl?: typeof fetch } = {},
-): Promise<{ built: boolean; stories: number; perSource: Record<string, number>; note?: string; result: BriefResult }> {
-  const now = opts.now ?? new Date();
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const ask: AskFn = async (prompt) => {
+/** The steps that build a brief, in order. Each runs on its own, with its own 50 web requests. */
+export type BuildStep = "pick" | "read" | "search" | "write";
+
+/** What one step leaves for the next. */
+interface Work {
+  now: string;
+  clusters: Cluster[];
+  perSource: Record<string, number>;
+  picks: Pick[];
+  queries: Search[];
+  articles: [string, string][];
+  extra: Item[];
+}
+
+async function profileOf(store: Store): Promise<string> {
+  return ((await store.get("brief:profile")) ?? "").trim() || EXAMPLE_PROFILE;
+}
+
+function asker(env: Env, store: Store, now: Date, fetchImpl: typeof fetch): AskFn {
+  return async (prompt) => {
     const providers = await providersForLane(env, store, "brief", now, fetchImpl);
     const result = await askWithFallback(providers, prompt, { totalMs: 300_000, perAttemptMs: 120_000 });
     await warnOwner(env, store, alertsFor(result.failures, true));
@@ -68,55 +94,111 @@ export async function buildBrief(
       ? { ok: true, text: result.text, provider: result.provider }
       : { ok: false, why: result.failures.map((f) => `${f.provider}: ${f.kind}`).join(", ") || "no model had requests left" };
   };
-  const profile = ((await store.get("brief:profile")) ?? "").trim() || EXAMPLE_PROFILE;
-  const collected = await collectClusters(env.NEWSDATA_API_KEY, now, fetchImpl);
-  const key = env.TAVILY_API_KEY;
-  const result = await writeBrief({
-    ask,
-    profile,
-    ...collected,
-    now,
-    fetchImpl,
-    marketLines: () => marketLines(env, fetchImpl),
-    maxSearches: Number(env.BRIEF_SEARCH_LIMIT || "10"),
-    ...(key ? { search: (q: string, domains?: string[]) => tavilySearch(key, q, AbortSignal.timeout(8_000), 3, fetchImpl, domains) } : {}),
-  });
-  await addUsage(store, now, { briefSearches: result.searches });
-  const saved: SavedBrief = { day: dayKey(now), html: result.html, usedAi: result.usedAi, ...(result.note ? { note: result.note } : {}) };
-  await store.put("brief:draft", JSON.stringify(saved), { expirationTtl: 86400 });
-
-  const dead = Object.entries(result.perSource)
-    .filter(([, n]) => n === 0)
-    .map(([name]) => name);
-  if (dead.length) {
-    await warnOwner(env, store, [
-      {
-        key: `feeds:${dead.join(",")}`,
-        text: `These news sources returned nothing for today's brief: ${dead.join(", ")}. Their feed address may have changed.`,
-        cooldown: 72 * HOUR,
-      },
-    ]);
-  }
-  return { built: true, stories: result.storyCount, perSource: result.perSource, note: result.note, result };
 }
 
-/** A test run: build a fresh brief and post it. The 8 am post still goes out. */
-export async function briefNow(
+async function saveDraft(store: Store, now: Date, html: string, usedAi: boolean, note?: string): Promise<void> {
+  const saved: SavedBrief = { day: dayKey(now), html, usedAi, ...(note ? { note } : {}) };
+  await store.put("brief:draft", JSON.stringify(saved), { expirationTtl: 86400 });
+}
+
+/** Run one step. Returns the next one, or null once the draft is saved. */
+export async function briefStep(
+  env: Env,
+  store: Store,
+  step: BuildStep,
+  opts: { now?: Date; fetchImpl?: typeof fetch } = {},
+): Promise<BuildStep | null> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const key = env.TAVILY_API_KEY;
+  const keep = (work: Work) => store.put("brief:work", JSON.stringify(work), { expirationTtl: 3600 });
+
+  if (step === "pick") {
+    const now = opts.now ?? new Date();
+    const date = briefDate(now);
+    const { clusters, perSource } = await collectClusters(env.NEWSDATA_API_KEY, now, fetchImpl);
+    const dead = Object.entries(perSource)
+      .filter(([, n]) => n === 0)
+      .map(([name]) => name);
+    if (dead.length) {
+      await warnOwner(env, store, [
+        {
+          key: `feeds:${dead.join(",")}`,
+          text: `These news sources returned nothing for today's brief: ${dead.join(", ")}. Their feed address may have changed.`,
+          cooldown: 72 * HOUR,
+        },
+      ]);
+    }
+    if (!clusters.length) {
+      await saveDraft(store, now, `☀️ <b>Daily Brief · ${date}</b>\n\nNo news sources answered today.`, false, "no stories");
+      return null;
+    }
+    const maxSearches = key ? Number(env.BRIEF_SEARCH_LIMIT || "10") : 0;
+    const picked = await pickStories({ ask: asker(env, store, now, fetchImpl), profile: await profileOf(store), clusters, maxSearches, date });
+    if (!picked.ok) {
+      const prices = await marketLines(env, fetchImpl).catch(() => [] as string[]);
+      await saveDraft(store, now, fallbackBrief(clusters, date, prices), false, `picking failed: ${picked.why}`);
+      return null;
+    }
+    await keep({
+      now: now.toISOString(),
+      clusters,
+      perSource,
+      picks: picked.picks,
+      queries: picked.searches,
+      articles: [],
+      extra: [],
+    });
+    return "read";
+  }
+
+  const work = (await store.get("brief:work", "json")) as Work | null;
+  if (!work) throw new Error(`The brief's notes were gone before the ${step} step.`);
+  const now = new Date(work.now);
+
+  if (step === "read") {
+    work.articles = [...(await readPicks(work.clusters, work.picks, fetchImpl))];
+    await keep(work);
+    return "search";
+  }
+  if (step === "search") {
+    if (key) {
+      const search = (q: string, domains?: string[]) => tavilySearch(key, q, AbortSignal.timeout(8_000), 3, fetchImpl, domains);
+      work.extra = await runSearches(work.queries, search);
+      await addUsage(store, now, { briefSearches: work.queries.length });
+      await keep(work);
+    }
+    return "write";
+  }
+  const brief = await composeBrief({
+    ask: asker(env, store, now, fetchImpl),
+    profile: await profileOf(store),
+    clusters: work.clusters,
+    picks: work.picks,
+    articles: new Map(work.articles),
+    extra: work.extra,
+    marketLines: await marketLines(env, fetchImpl).catch(() => [] as string[]),
+    date: briefDate(now),
+  });
+  await saveDraft(store, now, brief.html, brief.usedAi, brief.note);
+  return null;
+}
+
+/** The second half of a test run: post what was just built. The 8 am post still goes out. */
+export async function postTestBrief(
   env: Env,
   store: Store,
   opts: { now?: Date; fetchImpl?: typeof fetch } = {},
 ): Promise<void> {
   const now = opts.now ?? new Date();
-  await buildBrief(env, store, { ...opts, now });
   await postBrief(env, store, { ...opts, now, force: true });
   await store.delete(`brief:sent:${dayKey(now)}`);
 }
 
-/** Post today's brief, building it first if the 7:45 run didn't. Sent once a day unless forced. */
+/** Post today's saved brief. Sent once a day unless forced. */
 export async function postBrief(
   env: Env,
   store: Store,
-  opts: { force?: boolean; now?: Date; fetchImpl?: typeof fetch } = {},
+  opts: { force?: boolean; now?: Date } = {},
 ): Promise<{ sent: boolean; reason?: string }> {
   const now = opts.now ?? new Date();
   const day = dayKey(now);
@@ -124,10 +206,10 @@ export async function postBrief(
   if (opts.force) await store.delete(mark);
   if (!(await store.claim(mark, 2 * 86400))) return { sent: false, reason: "already sent today" };
   try {
-    let draft = (await store.get("brief:draft", "json")) as SavedBrief | null;
+    const draft = (await store.get("brief:draft", "json")) as SavedBrief | null;
     if (!draft || draft.day !== day) {
-      await buildBrief(env, store, opts);
-      draft = (await store.get("brief:draft", "json")) as SavedBrief;
+      await store.delete(mark);
+      return { sent: false, reason: "not built yet" };
     }
     const bot = await telegram(env);
     await sendHtml(bot.api, newsChat(env), draft.html);

@@ -5,18 +5,18 @@
  * update on a queue and answers 200. The answer step takes one update at a time from the queue and
  * has up to 60 seconds for each question.
  *
- * Schedules: 7:45 am Singapore builds the daily brief, 8:00 posts it, 9:00 checks the webhook,
+ * Schedules: 7:30 am Singapore starts the daily brief, 8:00 posts it, 9:00 checks the webhook,
  * and every 15 minutes breaking news is checked. POST /llm/brief/build and /llm/brief/run do the
  * brief on demand, for testing.
  */
 import type { Update } from "grammy/types";
 import { dailyCheck, makeBot, reportUnexpected } from "./bot";
-import type { Env } from "./env";
+import { ownerId, type Env } from "./env";
 import { openStore, stateStub } from "./state";
 
 export { AskGemStore } from "./state";
 
-const BUILD_CRON = "45 23 * * *";
+const BUILD_CRON = "30 23 * * *";
 const POST_CRON = "0 0 * * *";
 const BREAKING_CRON = "*/15 * * * *";
 
@@ -34,11 +34,10 @@ export default {
       if (!env.BRIEF_TOKEN || request.headers.get("authorization") !== `Bearer ${env.BRIEF_TOKEN}`) {
         return new Response("Unauthorized", { status: 401 });
       }
-      if (url.pathname.endsWith("/build")) {
-        const { stories, perSource, note } = await stateStub(env).buildBrief();
-        return Response.json({ stories, perSource, note });
-      }
-      return Response.json(await stateStub(env).postBrief(true));
+      // Both only start the work: it runs in steps and takes a few minutes.
+      if (url.pathname.endsWith("/build")) await stateStub(env).startBrief();
+      else await stateStub(env).requestBriefNow(ownerId(env));
+      return Response.json({ started: true });
     }
 
     if (request.method !== "POST" || !env.WEBHOOK_SECRET || url.pathname !== `/telegram/${env.WEBHOOK_SECRET}`) {
@@ -82,7 +81,7 @@ export default {
       event.cron === BREAKING_CRON
         ? state.checkBreaking()
         : event.cron === BUILD_CRON
-          ? state.buildBrief()
+          ? state.startBrief()
           : event.cron === POST_CRON
             ? state.postBrief()
             : Promise.all([dailyCheck(env), state.sweep()]);

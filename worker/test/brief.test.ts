@@ -15,7 +15,7 @@ import {
 } from "../src/brief";
 import worker from "../src/index";
 import { fakeArticle, fakeAtom, fakeRss } from "./fixtures";
-import { GROUP, OWNER, approve, cron, message, send, textsTo, world, type World } from "./harness";
+import { GROUP, OWNER, alarms, approve, cron, message, send, textsTo, world, type World } from "./harness";
 
 describe("parseFeed", () => {
   it("reads RSS items with CDATA, links and dates", () => {
@@ -179,8 +179,8 @@ describe("daily brief runs", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("builds at 7:45 with the big model and posts at 8:00", async () => {
-    await cron(w, "45 23 * * *");
+  it("builds from 7:30 with the big model and posts at 8:00", async () => {
+    await cron(w, "30 23 * * *");
     expect(w.gemini.map((g) => g.model)).toEqual(["gemini-4-hydrogen", "gemini-4-hydrogen"]);
     expect(textsTo(w, GROUP)).toHaveLength(0);
     // The writer saw article text and official search results; scam stories never reached the picker.
@@ -197,7 +197,7 @@ describe("daily brief runs", () => {
     expect(post?.body.text).toContain('<a href="https://news.example/search">news.example</a>');
   });
 
-  it("sends each day's brief only once, building it if the 7:45 run was missed", async () => {
+  it("sends each day's brief only once, building it if the 7:30 run was missed", async () => {
     await cron(w, "0 0 * * *");
     await cron(w, "0 0 * * *");
     expect(textsTo(w, GROUP)).toHaveLength(1);
@@ -205,8 +205,25 @@ describe("daily brief runs", () => {
 
   it("tries the next model when an answer can't be read", async () => {
     w.reply = (user, model) => (model === "gemini-4-hydrogen" ? "not json" : editor(user));
-    await cron(w, "45 23 * * *");
+    await cron(w, "30 23 * * *");
     expect(w.gemini.map((g) => g.model)).toEqual(["gemini-4-hydrogen", "gemini-helium", "gemini-4-hydrogen", "gemini-helium"]);
+  });
+
+  it("keeps every run under the free Worker's 50 web requests, with nothing cut", async () => {
+    const sections = ["top", "top", "top", "top", "top", ...["world", "markets", "finance", "payments", "singapore"].flatMap((s) => [s, s, s, s])];
+    w.reply = (user) => {
+      const ids = [...user.matchAll(/^c(\d+) \| |^c(\d+)\. /gm)].map((m) => `c${m[1] ?? m[2]}`);
+      if (!ids.length) return editor(user);
+      return JSON.stringify({
+        picks: sections.map((section, i) => ({ id: ids[i], section, why: "x" })),
+        searches: Array.from({ length: 12 }, (_, i) => ({ query: `q${i}`, official: false })),
+      });
+    };
+    const runs = await cron(w, "30 23 * * *");
+    expect(runs).toHaveLength(4); // pick, read, search, write
+    expect(w.searches).toHaveLength(10);
+    expect(Math.max(...runs)).toBeLessThanOrEqual(40);
+    expect(runs[1]).toBeGreaterThan(6); // every picked article is read, not the first six
   });
 
   it("writes with the small model when every news model fails", async () => {
@@ -250,6 +267,8 @@ describe("daily brief runs", () => {
       worker.fetch(new Request(`https://w.example${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` } }), w.env);
     expect((await call("/llm/brief/run", "wrong")).status).toBe(401);
     expect((await call("/llm/brief/build", "brief-token")).status).toBe(200);
-    expect(await (await call("/llm/brief/run", "brief-token")).json()).toEqual({ sent: true });
+    expect(await (await call("/llm/brief/run", "brief-token")).json()).toEqual({ started: true });
+    await alarms(w);
+    expect(textsTo(w, GROUP)).toHaveLength(1);
   });
 });
