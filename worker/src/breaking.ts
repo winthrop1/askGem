@@ -230,6 +230,7 @@ export async function checkBreaking(
   const prompt = {
     ...buildAlertPrompt(profile, candidates, sent.map((s) => s.title)),
     maxTokens: 16384,
+    thinking: "low" as const, // full thinking can outlast the time limit
     accept: (t: string) => parseEvents(t, candidates) !== null,
   };
   // The big models first; the small one takes over when their requests for the day run out.
@@ -237,10 +238,13 @@ export async function checkBreaking(
     ...(await providersForLane(env, store, "news", now, fetchImpl)),
     ...(await providersForLane(env, store, "chat", now, fetchImpl)),
   ];
-  const result = await askWithFallback(providers, prompt, { totalMs: 150_000, perAttemptMs: 60_000 });
+  // Three slow big models must still leave time for the small one.
+  const result = await askWithFallback(providers, prompt, { totalMs: 150_000, perAttemptMs: 40_000 });
   await warnOwner(env, store, alertsFor(result.failures, true));
   if (!result.ok) {
-    const text = "No model could score the latest headlines. I'll try again.";
+    const why = result.failures.map((f) => `${f.provider}: ${f.kind}`).join(", ") || "no model had requests left";
+    console.error("headline scoring failed", why);
+    const text = `No model could score the latest headlines (${why}). I'll try again.`;
     await warnOwner(env, store, [{ key: "breaking", text, cooldown: 6 * HOUR }]);
     return { sent: count };
   }
