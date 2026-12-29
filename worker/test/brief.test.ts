@@ -209,6 +209,13 @@ describe("daily brief runs", () => {
     expect(w.gemini.map((g) => g.model)).toEqual(["gemini-4-hydrogen", "gemini-helium", "gemini-4-hydrogen", "gemini-helium"]);
   });
 
+  it("writes with the small model when every news model fails", async () => {
+    for (const m of ["gemini-4-hydrogen", "gemini-helium", "gemini-3.8-flash"]) w.geminiStatus[m] = 404;
+    await cron(w, "0 0 * * *");
+    expect(w.gemini.at(-1)?.model).toBe("gemini-3.5-flash-lite");
+    expect(textsTo(w, OWNER).join("\n")).not.toContain("headlines only");
+  });
+
   it("posts headlines and tells the owner when no model answers", async () => {
     w.geminiStatus["*"] = 404;
     await cron(w, "0 0 * * *");

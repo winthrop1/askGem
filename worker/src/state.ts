@@ -7,6 +7,7 @@ import type { Env } from "./env";
 import type { Store } from "./store";
 import { briefNow, buildBrief, postBrief } from "./jobs";
 import { checkBreaking } from "./breaking";
+import { telegram } from "./telegram";
 
 interface Row {
   v: string;
@@ -76,8 +77,24 @@ export class AskGemStore extends DurableObject<Env> {
     return postBrief(this.env, this.local(), { force });
   }
 
-  async briefNow(): Promise<void> {
-    return briefNow(this.env, this.local());
+  /** Ask for a test brief. It is built by the alarm, so questions aren't held up behind it. */
+  async requestBriefNow(chatId: number): Promise<void> {
+    await this.ctx.storage.put<Row>("briefnow", { v: String(chatId) });
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  async alarm(): Promise<void> {
+    const chatId = await this.read("briefnow");
+    if (!chatId) return;
+    await this.remove("briefnow"); // first, so a failure is never retried on its own
+    try {
+      await briefNow(this.env, this.local());
+    } catch (err) {
+      console.error("test brief failed", err);
+      const why = err instanceof Error ? `${err.name}: ${err.message}`.slice(0, 200) : "unknown error";
+      const bot = await telegram(this.env);
+      await bot.api.sendMessage(chatId, `The test brief failed. ${why}`);
+    }
   }
 
   async checkBreaking(): Promise<{ sent: number }> {

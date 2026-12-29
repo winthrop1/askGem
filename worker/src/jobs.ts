@@ -62,7 +62,7 @@ export async function buildBrief(
   const fetchImpl = opts.fetchImpl ?? fetch;
   const ask: AskFn = async (prompt) => {
     const providers = await providersForLane(env, store, "brief", now, fetchImpl);
-    const result = await askWithFallback(providers, prompt, { totalMs: 180_000, perAttemptMs: 90_000 });
+    const result = await askWithFallback(providers, prompt, { totalMs: 300_000, perAttemptMs: 120_000 });
     await warnOwner(env, store, alertsFor(result.failures, true));
     return result.ok
       ? { ok: true, text: result.text, provider: result.provider }

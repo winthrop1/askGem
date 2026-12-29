@@ -56,15 +56,21 @@ export function geminiProvider(apiKey: string, model: string, fetchImpl: FetchLi
         contents: [{ role: "user", parts: [{ text: prompt.user }] }],
         generationConfig: { temperature: 0.3, maxOutputTokens: prompt.maxTokens ?? MAX_OUTPUT_TOKENS },
       };
-      const res = await fetchImpl(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
+      const send = () =>
+        fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify(body),
           signal,
-        },
-      );
+        });
+      const config = body.generationConfig as Record<string, unknown>;
+      if (prompt.thinking) config.thinkingConfig = { thinkingLevel: prompt.thinking };
+      let res = await send();
+      // A model that doesn't take a thinking level is asked again without one.
+      if (res.status === 400 && prompt.thinking && /thinking/i.test(await res.clone().text())) {
+        delete config.thinkingConfig;
+        res = await send();
+      }
       if (!res.ok) await failFromResponse(name, res);
       const data = (await res.json()) as GeminiResponse;
       const text = geminiText(data);

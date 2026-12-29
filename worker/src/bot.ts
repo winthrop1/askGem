@@ -197,11 +197,7 @@ function register(bot: Bot, env: Env): void {
   bot.command("briefnow", async (ctx) => {
     if (ctx.from?.id !== owner || ctx.chat.type !== "private") return;
     await ctx.reply("Building a test brief. This can take a few minutes.");
-    try {
-      await stateStub(env).briefNow();
-    } catch (err) {
-      await ctx.reply(`The test brief failed. ${describe(err)}`);
-    }
+    await stateStub(env).requestBriefNow(ctx.chat.id);
   });
 
   bot.command("health", async (ctx) => {
