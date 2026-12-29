@@ -1,6 +1,6 @@
 # askGem 2 on Cloudflare Workers
 
-A Telegram group assistant on Cloudflare's free plan, using free Gemini models. It speaks as Señor Alpaca (the character is in `src/text.ts`). It answers @mentions, posts a daily news brief at 8 am Singapore time, and sends breaking news as it happens. The original Python bot in the repository root is retired.
+A Telegram group assistant on Cloudflare's free plan, using free Gemini models. It speaks as Señor Alpaca (the character is in `src/text.ts`). It answers @mentions, posts a daily news brief at 8 am Singapore time, and sends breaking news as it happens.
 
 **Running live.** The automated tests fake Gemini, Telegram, Tavily and the news sites. Use a test bot first when changing it (see Setup).
 
@@ -81,9 +81,9 @@ You need Node.js 22, a free Cloudflare account, keys from Google AI Studio and T
 
 The brief and alerts go to your private chat unless you set the `BRIEF_CHAT_ID` secret to a group's id (/health shows a chat's id).
 
-## Switching the live bot over
+## Going live
 
-After a week of testing: **suspend the Render service first** (the Python bot points Telegram back at Render each time it starts), put the live bot's token in `TELEGRAM_BOT_TOKEN`, deploy, and run `set-webhook` with it. Then send `/approve` in each group the bot is already in. To go back, resume Render.
+Put the live bot's token in `TELEGRAM_BOT_TOKEN`, deploy, and run `set-webhook` with it. Then send `/approve` in each group the bot is already in.
 
 ## Files
 

@@ -1,6 +1,5 @@
 // Points your Telegram bot at the Worker. Run once after the first deploy:
 //   TELEGRAM_BOT_TOKEN=... WEBHOOK_SECRET=... WORKER_URL=https://askgem.<you>.workers.dev npm run set-webhook
-// Stop the Render service FIRST: every time the old Python bot starts, it points the webhook back at Render.
 const { TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET, WORKER_URL } = process.env;
 if (!TELEGRAM_BOT_TOKEN || !WEBHOOK_SECRET || !WORKER_URL) {
   console.error("Set TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET and WORKER_URL first.");
