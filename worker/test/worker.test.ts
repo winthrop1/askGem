@@ -184,4 +184,15 @@ describe("who can use it", () => {
     await send(w, message("/profile I follow Visa and MAS.", privately));
     expect(await openStore(w.env).get("brief:profile")).toBe("I follow Visa and MAS.");
   });
+
+  it("/briefnow builds and posts a test brief for you only, and leaves the 8 am post in place", async () => {
+    await send(w, message("/briefnow", { ...privately, from: { id: FRIEND, is_bot: false, first_name: "Friend" } }));
+    expect(w.sent.filter((s) => s.method === "sendMessage")).toEqual([]);
+    await send(w, message("/briefnow", privately));
+    const texts = textsTo(w, OWNER);
+    expect(texts[0]).toContain("Building a test brief");
+    expect(texts.length).toBeGreaterThan(1);
+    expect(await openStore(w.env).get("brief:last")).not.toBeNull();
+    expect([...w.storage.data.keys()].filter((k) => k.startsWith("brief:sent:"))).toEqual([]);
+  });
 });

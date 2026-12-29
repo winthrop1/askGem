@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import type { Store } from "./store";
-import { buildBrief, postBrief } from "./jobs";
+import { briefNow, buildBrief, postBrief } from "./jobs";
 import { checkBreaking } from "./breaking";
 
 interface Row {
@@ -74,6 +74,10 @@ export class AskGemStore extends DurableObject<Env> {
 
   async postBrief(force = false): Promise<{ sent: boolean; reason?: string }> {
     return postBrief(this.env, this.local(), { force });
+  }
+
+  async briefNow(): Promise<void> {
+    return briefNow(this.env, this.local());
   }
 
   async checkBreaking(): Promise<{ sent: number }> {

@@ -100,6 +100,18 @@ export async function buildBrief(
   return { built: true, stories: result.storyCount, perSource: result.perSource, note: result.note, result };
 }
 
+/** A test run: build a fresh brief and post it. The 8 am post still goes out. */
+export async function briefNow(
+  env: Env,
+  store: Store,
+  opts: { now?: Date; fetchImpl?: typeof fetch } = {},
+): Promise<void> {
+  const now = opts.now ?? new Date();
+  await buildBrief(env, store, { ...opts, now });
+  await postBrief(env, store, { ...opts, now, force: true });
+  await store.delete(`brief:sent:${dayKey(now)}`);
+}
+
 /** Post today's brief, building it first if the 7:45 run didn't. Sent once a day unless forced. */
 export async function postBrief(
   env: Env,
