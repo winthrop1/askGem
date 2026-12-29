@@ -3,6 +3,7 @@
  * Yahoo Finance's chart data (the same source yfinance reads). That endpoint is unofficial:
  * if Yahoo blocks it, the index shows N/A and the rest of the summary still posts.
  */
+import { BRIEFING_STANDARD } from "./text";
 import type { FetchLike, Provider } from "./llm";
 import { askWithFallback } from "./llm";
 
@@ -208,7 +209,7 @@ export async function buildMarketSummary(
     const result = await askWithFallback(
       providers,
       {
-        system: "You are a concise financial analyst.",
+        system: `${BRIEFING_STANDARD}\n\nYou are a concise financial analyst.`,
         user:
           "Based on the following market data, write exactly 2-3 sentences summarising the overall market mood and key themes. " +
           "Be direct and insightful. Do not repeat the raw numbers verbatim. " +

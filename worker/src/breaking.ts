@@ -5,6 +5,7 @@
  *   3. A story at or above the bar (9 out of 10) is sent if two outlets or an official source report it.
  * Large price moves are sent straight from the price data.
  */
+import { BRIEFING_STANDARD } from "./text";
 import { alertsFor, HOUR } from "./alerts";
 import {
   EXAMPLE_PROFILE,
@@ -76,7 +77,7 @@ export function findCandidates(stories: Story[], judged: Record<string, number>)
 export function buildAlertPrompt(profile: string, candidates: Candidate[], sent: string[]) {
   const lines = candidates.map((c) => `${c.id}. [${c.source}] ${c.title} | ${c.summary.slice(0, 200)}`);
   return {
-    system: "You decide which news is important enough to interrupt one person. You reply with JSON only.",
+    system: `${BRIEFING_STANDARD}\n\nYou decide which news is important enough to interrupt one person. You reply with JSON only.`,
     user:
       "Score each event below for the person in the profile.\n" +
       "impact 0-4: how many people, countries or markets it hits (4 = war, attack, disaster or a shock to world markets).\n" +

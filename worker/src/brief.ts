@@ -8,6 +8,7 @@
  * didn't give it or change a number in the price list. The brief fits one Telegram message.
  * If the model calls fail, the most-covered headlines are posted instead.
  */
+import { BRIEFING_STANDARD } from "./text";
 import type { FetchLike } from "./llm";
 import { escapeHtml } from "./market";
 import type { SearchResult } from "./text";
@@ -364,7 +365,7 @@ export function buildPickPrompt(profile: string, clusters: Cluster[], maxSearche
     (c) => `c${c.id}. ${c.title} | ${c.summary.slice(0, 200)} | ${c.sources.join(", ")}`,
   );
   return {
-    system: "You are the chief of staff deciding what reaches one person's daily brief. You reply with JSON only.",
+    system: `${BRIEFING_STANDARD}\n\nYou are the chief of staff deciding what reaches one person's daily brief. You reply with JSON only.`,
     user:
       `Today is ${today}. Choose the stories for the person in the profile, from the list below.\n` +
       `Sections: top (the ${TOP_N} that matter most to them), world, finance (finance and economics), ` +
@@ -476,7 +477,7 @@ export function buildWritingPrompt(
     .map((p) => `[${p.section}] why kept: ${p.why}\n${block(items.get(p.id) as Item, articles.get(p.id))}`)
     .join("\n\n");
   return {
-    system: "You write one person's private morning news brief. You are accurate, plain and brief. You reply with JSON only.",
+    system: `${BRIEFING_STANDARD}\n\nYou write one person's private morning news brief. You are accurate, plain and brief. You reply with JSON only.`,
     user:
       `Write today's brief (${today}) for the person in the profile.\n` +
       "Reply with JSON only, in this shape. Every id must be one from the stories or search results.\n" +
