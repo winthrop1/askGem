@@ -662,6 +662,7 @@ export type AskFn = (prompt: {
   system: string;
   user: string;
   maxTokens?: number;
+  thinking?: "low";
   accept?: (text: string) => boolean;
 }) => Promise<{ ok: true; text: string; provider: string } | { ok: false; why: string }>;
 
@@ -721,6 +722,7 @@ export async function writeBrief(opts: {
   const picked = await opts.ask({
     ...buildPickPrompt(opts.profile, clusters, maxSearches, date),
     maxTokens: 16384,
+    thinking: "low",
     accept: (t) => parsePicks(t, ids, maxSearches).picks.length > 0,
   });
   if (!picked.ok) return fallback(`picking failed: ${picked.why}`);
@@ -738,6 +740,7 @@ export async function writeBrief(opts: {
   const written = await opts.ask({
     ...buildWritingPrompt(opts.profile, picks, items, extra, articles, marketLines, date),
     maxTokens: 24576,
+    thinking: "low",
     accept: (t) => parseDraft(t, items) !== null,
   });
   if (!written.ok) return fallback(`writing failed: ${written.why}`);

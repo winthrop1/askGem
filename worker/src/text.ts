@@ -93,6 +93,8 @@ export interface Prompt {
   user: string;
   /** Longest answer allowed, including any thinking. Default 4,096 tokens. */
   maxTokens?: number;
+  /** How hard the model should think. Left out, the model's own default is used. */
+  thinking?: "low";
   /** Return false for an answer that can't be used, so the next model is tried. */
   accept?: (text: string) => boolean;
 }

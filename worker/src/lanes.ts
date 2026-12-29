@@ -2,7 +2,8 @@
  * Which Gemini models answer what.
  *   news:  news and current-events questions, and breaking-news scoring
  *   chat:  everything else
- *   brief: the daily brief (the news models, including the requests kept back for it)
+ *   brief: the daily brief (the news models, including the requests kept back for it,
+ *          then the chat models so it isn't left as bare headlines)
  * The lane is picked with simple rules, so sorting costs no AI call.
  */
 import { LlmError, geminiProvider, type FetchLike, type Provider } from "./llm";
@@ -56,8 +57,10 @@ export async function providersForLane(
   if (!env.GEMINI_API_KEY) return [];
   const calls = await getCalls(store, now);
   const limit = laneLimit(env, lane);
-  return laneModels(env, lane)
-    .filter((model) => (calls[model] ?? 0) < limit)
+  const chat = laneModels(env, "chat");
+  const models = lane === "brief" ? [...new Set([...laneModels(env, lane), ...chat])] : laneModels(env, lane);
+  return models
+    .filter((model) => chat.includes(model) || (calls[model] ?? 0) < limit)
     .map((model) => {
       const inner = geminiProvider(env.GEMINI_API_KEY, model, fetchImpl);
       return {
@@ -68,7 +71,7 @@ export async function providersForLane(
             return await inner.call(prompt, signal);
           } catch (err) {
             // Google says today's quota is gone: stop trying this model until it resets.
-            if (err instanceof LlmError && err.kind === "quota" && lane !== "chat") {
+            if (err instanceof LlmError && err.kind === "quota" && !chat.includes(model)) {
               await addCalls(store, now, model, Number(env.NEWS_DAILY_LIMIT || "20"));
             }
             throw err;

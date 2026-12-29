@@ -108,3 +108,19 @@ describe("alertsFor", () => {
     expect(keys).toEqual(["gone:a", "unanswered"]);
   });
 });
+
+describe("thinking level", () => {
+  const answer = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }));
+
+  it("is sent, and dropped for a model that doesn't take it", async () => {
+    const bodies: any[] = [];
+    const fake = async (_: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return bodies.length === 1 ? new Response("thinking level is not supported", { status: 400 }) : answer();
+    };
+    const out = await geminiProvider("k", "m", fake).call({ system: "s", user: "u", thinking: "low" }, new AbortController().signal);
+    expect(out).toBe("ok");
+    expect(bodies[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
+    expect(bodies[1].generationConfig.thinkingConfig).toBeUndefined();
+  });
+});

@@ -20,7 +20,7 @@ A Telegram group assistant on Cloudflare's free plan, using free Gemini models. 
 | Brief, breaking news, news questions | gemini-4-hydrogen, gemini-helium, gemini-3.8-flash |
 | Everything else | gemini-3.5-flash-lite |
 
-The three news models allow 20 requests a day each. Two on each are kept for the brief. When the news models run out, breaking news is scored by the small model. Google resets the counts at midnight Pacific time (3 or 4 pm in Singapore). Change the lists and limits in `wrangler.toml`.
+If all three are busy or slow, the brief is written by the small model instead. The three news models allow 20 requests a day each. Two on each are kept for the brief. When the news models run out, breaking news is scored by the small model. Google resets the counts at midnight Pacific time (3 or 4 pm in Singapore). Change the lists and limits in `wrangler.toml`.
 
 ## Breaking news
 
