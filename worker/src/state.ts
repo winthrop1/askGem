@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import type { Store } from "./store";
-import { briefNow, buildBrief, postBrief } from "./jobs";
+import { buildBrief, postBrief, postTestBrief } from "./jobs";
 import { checkBreaking } from "./breaking";
 import { telegram } from "./telegram";
 
@@ -13,6 +13,12 @@ interface Row {
   v: string;
   /** Expiry, ms since epoch. */
   exp?: number;
+}
+
+interface TestBrief {
+  chatId: number;
+  step: "build" | "post" | "report";
+  why?: string;
 }
 
 export class AskGemStore extends DurableObject<Env> {
@@ -79,21 +85,36 @@ export class AskGemStore extends DurableObject<Env> {
 
   /** Ask for a test brief. It is built by the alarm, so questions aren't held up behind it. */
   async requestBriefNow(chatId: number): Promise<void> {
-    await this.ctx.storage.put<Row>("briefnow", { v: String(chatId) });
+    await this.queueTest({ chatId, step: "build" });
+  }
+
+  private async queueTest(job: TestBrief): Promise<void> {
+    await this.ctx.storage.put<Row>("briefnow", { v: JSON.stringify(job) });
     await this.ctx.storage.setAlarm(Date.now());
   }
 
+  // Building and posting are separate runs: each gets its own allowance of web requests,
+  // so a heavy build can't stop the brief (or the error message) from being sent.
   async alarm(): Promise<void> {
-    const chatId = await this.read("briefnow");
-    if (!chatId) return;
+    const saved = await this.read("briefnow");
+    if (!saved) return;
+    const job = JSON.parse(saved) as TestBrief;
     await this.remove("briefnow"); // first, so a failure is never retried on its own
     try {
-      await briefNow(this.env, this.local());
+      if (job.step === "build") {
+        await buildBrief(this.env, this.local());
+        await this.queueTest({ ...job, step: "post" });
+      } else if (job.step === "post") {
+        await postTestBrief(this.env, this.local());
+      } else {
+        const bot = await telegram(this.env);
+        await bot.api.sendMessage(job.chatId, `The test brief failed. ${job.why}`);
+      }
     } catch (err) {
-      console.error("test brief failed", err);
+      console.error("test brief failed", job.step, err);
+      if (job.step === "report") return;
       const why = err instanceof Error ? `${err.name}: ${err.message}`.slice(0, 200) : "unknown error";
-      const bot = await telegram(this.env);
-      await bot.api.sendMessage(chatId, `The test brief failed. ${why}`);
+      await this.queueTest({ chatId: job.chatId, step: "report", why });
     }
   }
 

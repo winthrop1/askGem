@@ -78,7 +78,7 @@ export async function buildBrief(
     now,
     fetchImpl,
     marketLines: () => marketLines(env, fetchImpl),
-    maxSearches: Number(env.BRIEF_SEARCH_LIMIT || "10"),
+    maxSearches: Number(env.BRIEF_SEARCH_LIMIT || "6"),
     ...(key ? { search: (q: string, domains?: string[]) => tavilySearch(key, q, AbortSignal.timeout(8_000), 3, fetchImpl, domains) } : {}),
   });
   await addUsage(store, now, { briefSearches: result.searches });
@@ -100,14 +100,13 @@ export async function buildBrief(
   return { built: true, stories: result.storyCount, perSource: result.perSource, note: result.note, result };
 }
 
-/** A test run: build a fresh brief and post it. The 8 am post still goes out. */
-export async function briefNow(
+/** The second half of a test run: post what was just built. The 8 am post still goes out. */
+export async function postTestBrief(
   env: Env,
   store: Store,
   opts: { now?: Date; fetchImpl?: typeof fetch } = {},
 ): Promise<void> {
   const now = opts.now ?? new Date();
-  await buildBrief(env, store, { ...opts, now });
   await postBrief(env, store, { ...opts, now, force: true });
   await store.delete(`brief:sent:${dayKey(now)}`);
 }

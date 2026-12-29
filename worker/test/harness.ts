@@ -170,7 +170,7 @@ export async function drain(w: World) {
     const body = w.queued.shift();
     await worker.queue({ messages: [{ body, ack: () => undefined }] } as unknown as MessageBatch<unknown>, w.env);
   }
-  if (w.storage.alarmAt !== null) {
+  while (w.storage.alarmAt !== null) {
     w.storage.alarmAt = null;
     await (w.env.STORE.get(w.env.STORE.idFromName("main")) as unknown as AskGemStore).alarm();
   }

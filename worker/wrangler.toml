@@ -40,9 +40,9 @@ NEWS_DAILY_LIMIT = "20"
 BRIEF_RESERVE = "2"
 # off or all: add a line naming the model under answers.
 SHOW_MODEL = "off"
-# Tavily's free plan gives 1,000 searches a month: 20 a day for questions and 10 for the brief.
+# Tavily's free plan gives 1,000 searches a month: 20 a day for questions and 6 for the brief.
 SEARCH_DAILY_LIMIT = "20"
-BRIEF_SEARCH_LIMIT = "10"
+BRIEF_SEARCH_LIMIT = "6"
 # Breaking news needs this score out of 10.
 ALERT_MIN_SCORE = "9"
 

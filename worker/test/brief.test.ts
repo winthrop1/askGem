@@ -209,6 +209,27 @@ describe("daily brief runs", () => {
     expect(w.gemini.map((g) => g.model)).toEqual(["gemini-4-hydrogen", "gemini-helium", "gemini-4-hydrogen", "gemini-helium"]);
   });
 
+  it("stays well inside the free Worker's 50 web requests when building, searches and all", async () => {
+    const sections = ["top", "top", "top", "top", "top", "world", "world", "world", "markets", "markets", "markets", "finance", "finance", "payments", "singapore"];
+    w.reply = (user) => {
+      const ids = [...user.matchAll(/^(c\d+)\. /gm)].map((m) => m[1]);
+      if (!ids.length) return editor(user);
+      return JSON.stringify({
+        picks: sections.map((section, i) => ({ id: ids[i], section, why: "x" })),
+        searches: Array.from({ length: 10 }, (_, i) => ({ query: `q${i}`, official: false })),
+      });
+    };
+    const inner = globalThis.fetch;
+    let requests = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      requests++;
+      return inner(input, init);
+    });
+    await cron(w, "45 23 * * *");
+    expect(w.searches).toHaveLength(6);
+    expect(requests).toBeLessThanOrEqual(42); // room left for redirects and a model retry
+  });
+
   it("writes with the small model when every news model fails", async () => {
     for (const m of ["gemini-4-hydrogen", "gemini-helium", "gemini-3.8-flash"]) w.geminiStatus[m] = 404;
     await cron(w, "0 0 * * *");

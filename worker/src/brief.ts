@@ -1,7 +1,7 @@
 /**
  * The news brief.
  *   1. Collect: RSS feeds plus Newsdata.io headlines, with reports of the same event merged.
- *   2. Pick (one model call): choose stories for each section and ask for up to 10 web searches.
+ *   2. Pick (one model call): choose stories for each section and ask for a few web searches.
  *   3. Read: fetch the start of each chosen article and run the searches.
  *   4. Write (one model call): the model returns the words as JSON.
  * The layout, the links and the prices are put together here, so the model can't add a link we
@@ -430,9 +430,15 @@ async function fetchArticle(url: string, fetchImpl: FetchLike): Promise<string> 
   }
 }
 
+/**
+ * A free Worker may make only 50 web requests in one run, redirects included, so only this many
+ * articles are read. The rest are written up from their summaries.
+ */
+export const MAX_ARTICLES = 6;
+
 export async function readArticles(items: Item[], fetchImpl: FetchLike = fetch): Promise<Map<string, string>> {
   const entries = await Promise.all(
-    items.map(async (c): Promise<[string, string]> => [c.id, c.links[0] ? await fetchArticle(c.links[0][1], fetchImpl) : ""]),
+    items.slice(0, MAX_ARTICLES).map(async (c): Promise<[string, string]> => [c.id, c.links[0] ? await fetchArticle(c.links[0][1], fetchImpl) : ""]),
   );
   return new Map(entries);
 }
@@ -702,7 +708,7 @@ export async function writeBrief(opts: {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const date = briefDate(now);
   const { clusters, perSource } = opts;
-  const maxSearches = opts.search ? (opts.maxSearches ?? 10) : 0;
+  const maxSearches = opts.search ? (opts.maxSearches ?? 6) : 0;
   const models: string[] = [];
   let searches = 0;
   const marketLines = opts.marketLines ? await opts.marketLines().catch(() => [] as string[]) : [];
@@ -731,7 +737,11 @@ export async function writeBrief(opts: {
 
   const items = new Map(clusters.map((c) => [`c${c.id}`, toItem(c)]));
   const [articles, extra] = await Promise.all([
-    readArticles(picks.map((p) => items.get(p.id) as Item), fetchImpl),
+    // Top stories first, so they are the ones read in full.
+    readArticles(
+      [...picks].sort((a, b) => Number(b.section === "top") - Number(a.section === "top")).map((p) => items.get(p.id) as Item),
+      fetchImpl,
+    ),
     opts.search ? runSearches(queries, opts.search) : Promise.resolve([] as Item[]),
   ]);
   searches = opts.search ? queries.length : 0;
