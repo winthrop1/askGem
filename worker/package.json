@@ -1,0 +1,24 @@
+{
+  "name": "askgem-workers",
+  "version": "2.0.0",
+  "private": true,
+  "description": "askGem Telegram group assistant on Cloudflare Workers (free plan)",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && vitest run",
+    "set-webhook": "node scripts/set-webhook.mjs"
+  },
+  "dependencies": {
+    "grammy": "1.48.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7",
+    "wrangler": "4.177.0"
+  }
+}

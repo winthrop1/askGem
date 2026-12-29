@@ -1,0 +1,45 @@
+# askGem on Cloudflare Workers (free plan).
+# Secrets are NOT kept here. Set them with `npx wrangler secret put NAME` (see README).
+name = "askgem"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Saved state: chat history, daily usage and per-model call counts, alert cooldowns.
+# Create it with `npx wrangler kv namespace create ASKGEM_KV` and paste the id here.
+[[kv_namespaces]]
+binding = "ASKGEM_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Cloudflare Workers AI: free models with no API key (10,000 Neurons a day).
+[ai]
+binding = "AI"
+
+# 23:55 UTC = 7:55 am Singapore: collect and group the news for the daily brief.
+# 00:00 UTC = 8:00 am Singapore: score, write and post the daily brief.
+# 01:00 UTC = 9:00 am Singapore: checks Telegram's webhook status and DMs you only if something is wrong.
+# (The free plan allows 5 cron schedules per account.)
+[triggers]
+crons = ["55 23 * * *", "0 0 * * *", "0 1 * * *"]
+
+[vars]
+# Model lanes, each tried in order (kind:model). Kinds: gemini, groq (needs GROQ_API_KEY), workers-ai (free, no key).
+# Quick questions and the market commentary:
+LIGHT_MODELS = "gemini:gemini-3.5-flash-lite,workers-ai:@cf/qwen/qwen3-30b-a3b-fp8"
+# Research questions, and quick questions that every light model failed:
+HEAVY_MODELS = "groq:openai/gpt-oss-120b,gemini:gemini-3.8-flash,workers-ai:@cf/openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite"
+# The daily brief (POST /llm/brief):
+BRIEF_MODELS = "gemini:gemini-3.8-flash,groq:openai/gpt-oss-120b,workers-ai:@cf/openai/gpt-oss-120b"
+# Questions stop using a model after this many calls a day. The brief ignores caps,
+# so 3.8 Flash (about 20 free a day) always keeps room for the brief's 2 calls.
+MODEL_DAILY_CAPS = "gemini-3.8-flash=15"
+# off, heavy or all: add a short line naming the model under answers.
+SHOW_MODEL = "off"
+# Tavily's free plan gives 1,000 searches a month, so about 30 a day.
+SEARCH_DAILY_LIMIT = "30"
+
+# Optional: a separate test Worker for your TEST bot, so tests never touch the live bot.
+# Deploy it with `npx wrangler deploy --env test` and set its secrets with `--env test`.
+# [env.test]
+# name = "askgem-test"
+# kv_namespaces = [{ binding = "ASKGEM_KV", id = "REPLACE_WITH_TEST_KV_ID" }]
+# # (vars are inherited only if repeated here; copy the [vars] block above as [env.test.vars])
