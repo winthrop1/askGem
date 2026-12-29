@@ -3,7 +3,7 @@ import { Bot, type Api } from "grammy";
 import { notifyOwner } from "./alerts";
 import { ownerId, type Env } from "./env";
 import type { Store } from "./store";
-import { splitMessage } from "./text";
+import { splitMessage, splitSections } from "./text";
 
 let cachedBotInfo: Bot["botInfo"] | undefined;
 
@@ -37,6 +37,15 @@ export async function warnOwner(
 /** Send HTML; if Telegram refuses the formatting, send the same words as plain text. */
 export async function sendHtml(api: Api, chatId: number | string, html: string): Promise<void> {
   const options = { link_preview_options: { is_disabled: true } };
+  for (const part of splitSections(html)) await sendOne(api, chatId, part, options);
+}
+
+async function sendOne(
+  api: Api,
+  chatId: number | string,
+  html: string,
+  options: { link_preview_options: { is_disabled: boolean } },
+): Promise<void> {
   try {
     await api.sendMessage(chatId, html, { parse_mode: "HTML", ...options });
   } catch {
