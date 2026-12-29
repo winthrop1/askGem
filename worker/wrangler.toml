@@ -1,0 +1,54 @@
+# askGem on Cloudflare Workers (free plan).
+# Secrets are NOT kept here. Set them with `npx wrangler secret put NAME` (see README).
+name = "askgem"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Saved state and the scheduled jobs.
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "AskGemStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AskGemStore"]
+
+# Incoming messages wait here. Create it once: npx wrangler queues create askgem-questions
+[[queues.producers]]
+binding = "QUESTIONS"
+queue = "askgem-questions"
+
+[[queues.consumers]]
+queue = "askgem-questions"
+max_batch_size = 1
+max_batch_timeout = 0
+max_concurrency = 1
+max_retries = 1
+
+# 23:45 UTC = 7:45 am Singapore: build the daily brief. 00:00 UTC = 8:00 am: post it.
+# 01:00 UTC = 9:00 am: check the Telegram webhook. Every 15 minutes: breaking news.
+# (The free plan allows 5 schedules per account.)
+[triggers]
+crons = ["45 23 * * *", "0 0 * * *", "0 1 * * *", "*/15 * * * *"]
+
+[vars]
+# Gemini models, tried in order. News and the brief use the first list, other questions the second.
+NEWS_MODELS = "gemini-4-hydrogen,gemini-helium,gemini-3.8-flash"
+CHAT_MODELS = "gemini-3.5-flash-lite"
+# Free requests a day for each news model, and how many of them only the brief may use.
+NEWS_DAILY_LIMIT = "20"
+BRIEF_RESERVE = "2"
+# off or all: add a line naming the model under answers.
+SHOW_MODEL = "off"
+# Tavily's free plan gives 1,000 searches a month: 20 a day for questions and 10 for the brief.
+SEARCH_DAILY_LIMIT = "20"
+BRIEF_SEARCH_LIMIT = "10"
+# Breaking news needs this score out of 10.
+ALERT_MIN_SCORE = "9"
+
+# Optional: a separate test Worker for your TEST bot, so tests never touch the live bot.
+# Deploy it with `npx wrangler deploy --env test` and set its secrets with `--env test`.
+# [env.test]
+# name = "askgem-test"
+# (bindings, migrations, queues, triggers and vars are not inherited: copy the blocks above,
+# renamed to [env.test...], and use a queue called askgem-questions-test)
