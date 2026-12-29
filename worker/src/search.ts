@@ -22,11 +22,12 @@ export async function tavilySearch(
   signal: AbortSignal,
   maxResults = 3,
   fetchImpl: FetchLike = fetch,
+  domains?: string[],
 ): Promise<SearchResult[]> {
   const res = await fetchImpl("https://api.tavily.com/search", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ query: query.slice(0, 400), max_results: maxResults, search_depth: "basic", topic: "general" }),
+    body: JSON.stringify({ query: query.slice(0, 400), max_results: maxResults, search_depth: "basic", topic: "general", include_domains: domains }),
     signal,
   });
   if (!res.ok) throw new Error(`Tavily HTTP ${res.status}`);

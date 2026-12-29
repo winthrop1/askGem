@@ -28,6 +28,8 @@ export const INDEX_REGIONS: [string, string[]][] = [
 export interface Quote {
   close: number;
   changePct: number;
+  /** When the latest price is from, ms since epoch. */
+  at?: number;
 }
 export type Indices = Record<string, Quote | null>;
 export type Crypto = Record<string, { price: number; changePct: number }>;
@@ -46,29 +48,36 @@ function timeoutSignal(ms: number): AbortSignal {
 
 /** Last two daily closes from Yahoo's chart JSON. */
 export function parseYahooChart(data: unknown): Quote | null {
-  const result = (data as { chart?: { result?: { indicators?: { quote?: { close?: (number | null)[] }[] } }[] } })
-    ?.chart?.result?.[0];
-  const closes = (result?.indicators?.quote?.[0]?.close ?? []).filter((c): c is number => typeof c === "number");
+  const result = (
+    data as {
+      chart?: { result?: { timestamp?: number[]; indicators?: { quote?: { close?: (number | null)[] }[] } }[] };
+    }
+  )?.chart?.result?.[0];
+  const all = result?.indicators?.quote?.[0]?.close ?? [];
+  const closes = all.filter((c): c is number => typeof c === "number");
   if (closes.length < 2) return null;
   const latest = closes[closes.length - 1] as number;
   const prev = closes[closes.length - 2] as number;
-  return { close: latest, changePct: ((latest - prev) / prev) * 100 };
+  const stamp = result?.timestamp?.[all.lastIndexOf(latest)];
+  return { close: latest, changePct: ((latest - prev) / prev) * 100, ...(stamp ? { at: stamp * 1000 } : {}) };
+}
+
+export async function fetchQuote(symbol: string, fetchImpl: FetchLike = fetch): Promise<Quote | null> {
+  try {
+    const res = await fetchImpl(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`,
+      { headers: { "user-agent": "Mozilla/5.0 (askGem)" }, signal: timeoutSignal(DATA_TIMEOUT_MS) },
+    );
+    if (!res.ok) return null;
+    return parseYahooChart(await res.json());
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchIndices(fetchImpl: FetchLike = fetch): Promise<Indices> {
   const entries = await Promise.all(
-    INDICES.map(async ([name, symbol]): Promise<[string, Quote | null]> => {
-      try {
-        const res = await fetchImpl(
-          `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`,
-          { headers: { "user-agent": "Mozilla/5.0 (askGem)" }, signal: timeoutSignal(DATA_TIMEOUT_MS) },
-        );
-        if (!res.ok) return [name, null];
-        return [name, parseYahooChart(await res.json())];
-      } catch {
-        return [name, null];
-      }
-    }),
+    INDICES.map(async ([name, symbol]): Promise<[string, Quote | null]> => [name, await fetchQuote(symbol, fetchImpl)]),
   );
   return Object.fromEntries(entries);
 }
@@ -116,6 +125,8 @@ const arrow = (pct: number) => (pct >= 0 ? "▲" : "▼");
 const signed = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
 const num = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+const unescapeAmp = (s: string) => s.replace(/&amp;/g, "&");
+
 const LINK_RE = /<a\s+href="(https?:\/\/[^"]+)">(.*?)<\/a>/g;
 
 /** Keep the model's <a href="https://..."> links, escape everything else (port of the Python formatter). */
@@ -125,7 +136,8 @@ export function safeNarrative(narrative: string): string {
   for (const m of narrative.matchAll(LINK_RE)) {
     const start = m.index ?? 0;
     pieces.push(escapeHtml(narrative.slice(last, start)));
-    pieces.push(`<a href="${escapeHtml(m[1] ?? "")}">${escapeHtml(m[2] ?? "")}</a>`);
+    // The model may already have written &amp;, so decode before escaping once.
+    pieces.push(`<a href="${escapeHtml(unescapeAmp(m[1] ?? ""))}">${escapeHtml(unescapeAmp(m[2] ?? ""))}</a>`);
     last = start + m[0].length;
   }
   pieces.push(escapeHtml(narrative.slice(last)));

@@ -1,31 +1,30 @@
 /**
  * Private alerts to the owner, for important problems only.
- * Each kind of alert is sent at most once per cooldown, remembered in KV with an expiry.
+ * Each kind of alert is sent at most once per cooldown.
  */
 import type { Api } from "grammy";
 import type { Failure } from "./llm";
+import type { Store } from "./store";
 
 export const HOUR = 3600;
 export const DAY = 86400;
 
 export async function notifyOwner(
   api: Api,
-  kv: KVNamespace,
+  store: Store,
   ownerId: number,
   key: string,
   text: string,
   cooldownSec: number,
 ): Promise<boolean> {
-  if (!ownerId) return false;
   const mark = `alert:${key}`;
-  if (await kv.get(mark)) return false;
-  // KV expiry must be at least 60 seconds.
-  await kv.put(mark, "1", { expirationTtl: Math.max(60, cooldownSec) });
+  if (!ownerId || !(await store.claim(mark, cooldownSec))) return false;
   try {
     await api.sendMessage(ownerId, `⚠️ askGem: ${text}`);
     return true;
   } catch {
-    // The owner hasn't sent the bot /start in a private chat yet, so Telegram refuses.
+    // Not delivered (for example you haven't sent the bot /start yet), so allow another try.
+    await store.delete(mark);
     return false;
   }
 }
@@ -37,7 +36,7 @@ export function alertsFor(failures: Failure[], answered: boolean): { key: string
     if (f.kind === "gone") {
       out.push({
         key: `gone:${f.provider}`,
-        text: `${f.provider} says it's no longer available. Change it in the lane lists in wrangler.toml.`,
+        text: `${f.provider} says it's no longer available. Change it in the model lists in wrangler.toml.`,
         cooldown: DAY,
       });
     } else if (f.kind === "quota") {
@@ -51,7 +50,7 @@ export function alertsFor(failures: Failure[], answered: boolean): { key: string
     }
   }
   if (!answered) {
-    const summary = failures.map((f) => `${f.provider}: ${f.kind}`).join(", ") || "no providers configured";
+    const summary = failures.map((f) => `${f.provider}: ${f.kind}`).join(", ") || "no model had requests left";
     out.push({ key: "unanswered", text: `A question went unanswered. ${summary}`, cooldown: HOUR });
   }
   return out;

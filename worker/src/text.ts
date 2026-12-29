@@ -3,13 +3,15 @@
 export const TELEGRAM_LIMIT = 4096;
 export const MAX_MESSAGE_AGE_SECONDS = 600; // skip questions older than 10 minutes
 
-export type FailKind = "quota" | "gone" | "busy" | "timeout" | "empty" | "config" | "other";
+export type FailKind = "quota" | "rate" | "gone" | "busy" | "timeout" | "empty" | "config" | "other";
 
 /** One plain line the group sees when an answer fails, instead of "Oops". */
-export function errorLine(kind: FailKind): string {
+export function errorLine(kind: FailKind, now = new Date()): string {
   switch (kind) {
     case "quota":
-      return "I've used today's free AI limit. It resets around 4 pm Singapore time.";
+      return `I've used today's free AI limit. It resets around ${quotaResetSgt(now)} Singapore time.`;
+    case "rate":
+      return "I'm getting too many questions at once. Try again in a minute.";
     case "busy":
       return "The AI service is busy right now. Try again in a minute.";
     case "timeout":
@@ -22,6 +24,25 @@ export function errorLine(kind: FailKind): string {
     default:
       return "Something went wrong on my side. I've told the owner.";
   }
+}
+
+/** Midnight Pacific in Singapore time: 4 pm in the US winter, 3 pm in summer. */
+export function quotaResetSgt(now: Date): string {
+  const zone = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })
+    .formatToParts(now)
+    .find((p) => p.type === "timeZoneName")?.value;
+  return zone === "PDT" ? "3 pm" : "4 pm";
+}
+
+/** Remove any web address that isn't in the list of addresses we supplied. */
+export function stripUnknownLinks(text: string, allowed: Set<string>): string {
+  return text
+    .replace(/(?:https?:\/\/|www\.|t\.me\/)[^\s<>"')\]]+/gi, (url) => {
+      const bare = url.replace(/[.,;:!?]+$/, "");
+      return allowed.has(bare) ? url : "";
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
 }
 
 export const SEARCH_USED_UP_NOTE =
@@ -70,8 +91,10 @@ export interface SearchResult {
 export interface Prompt {
   system: string;
   user: string;
-  /** Longest answer allowed, including any thinking. Default 2,048 tokens. */
+  /** Longest answer allowed, including any thinking. Default 4,096 tokens. */
   maxTokens?: number;
+  /** Return false for an answer that can't be used, so the next model is tried. */
+  accept?: (text: string) => boolean;
 }
 
 /** Today's date in Singapore, e.g. "Monday, 28 December 2026". */

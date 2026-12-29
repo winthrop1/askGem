@@ -6,8 +6,6 @@ import {
   classifyStatus,
   geminiProvider,
   overallKind,
-  workersAiProvider,
-  workersAiText,
   type Provider,
 } from "../src/llm";
 
@@ -54,6 +52,13 @@ describe("askWithFallback", () => {
     expect(r.failures[0]?.kind).toBe("timeout");
   });
 
+  it("moves on when an answer can't be used", async () => {
+    const a = fake("a", async () => "nonsense");
+    const b = fake("b", async () => "good");
+    const r = await askWithFallback([a, b], { ...prompt, accept: (t) => t === "good" }, { sleep: noSleep });
+    expect(r.ok && r.provider).toBe("b");
+  });
+
   it("reports quota when every model hit its limit", async () => {
     const q = (n: string) => fake(n, async () => { throw new LlmError("quota", n, "429"); });
     const r = await askWithFallback([q("a"), q("b")], prompt, { sleep: noSleep });
@@ -64,7 +69,8 @@ describe("askWithFallback", () => {
 
 describe("classifyStatus", () => {
   it("maps HTTP codes to kinds", () => {
-    expect(classifyStatus(429)).toBe("quota");
+    expect(classifyStatus(429, "GenerateRequestsPerDayPerProjectPerModel")).toBe("quota");
+    expect(classifyStatus(429, "GenerateRequestsPerMinutePerProjectPerModel")).toBe("rate");
     expect(classifyStatus(404)).toBe("gone");
     expect(classifyStatus(503)).toBe("busy");
     expect(classifyStatus(400)).toBe("config");
@@ -90,27 +96,6 @@ describe("geminiProvider", () => {
   it("turns a 404 into 'gone'", async () => {
     const p = geminiProvider("k", "gemini-2.5-pro", respond(404, { error: { message: "no longer available" } }));
     await expect(p.call(prompt, new AbortController().signal)).rejects.toMatchObject({ kind: "gone", status: 404 });
-  });
-
-  it("switches thinking off on 2.5 Flash", async () => {
-    let sent: { generationConfig?: { thinkingConfig?: unknown } } = {};
-    const p = geminiProvider("k", "gemini-2.5-flash", async (_u, init) => {
-      sent = JSON.parse(String(init?.body));
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "x" }] } }] }));
-    });
-    await p.call(prompt, new AbortController().signal);
-    expect(sent.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
-  });
-});
-
-describe("workersAiProvider", () => {
-  it("reads either answer format and drops a <think> block", () => {
-    expect(workersAiText({ response: "<think>hmm</think> Hi" })).toBe("Hi");
-    expect(workersAiText({ choices: [{ message: { content: "Hello" } }] })).toBe("Hello");
-  });
-  it("turns a used-up daily allowance into a quota failure", async () => {
-    const p = workersAiProvider({ run: async () => { throw new Error("4006: you have used up your daily free allocation of 10,000 neurons"); } }, "@cf/m");
-    await expect(p.call(prompt, new AbortController().signal)).rejects.toMatchObject({ kind: "quota" });
   });
 });
 

@@ -1,0 +1,22 @@
+# Type check and tests for the Cloudflare Worker.
+name: worker-check
+on:
+  push:
+    paths: ["worker/**", ".github/workflows/worker-check.yml"]
+  pull_request:
+    paths: ["worker/**", ".github/workflows/worker-check.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check

@@ -1,128 +1,84 @@
 /**
- * Model lanes. Every request goes to one lane, and each lane has its own free models in order:
- *   light: chat, definitions, quick facts, follow-ups
- *   heavy: research, comparisons, "explain why", current events
- *   brief: the daily brief
+ * Which Gemini models answer what.
+ *   news:  news and current-events questions, and breaking-news scoring
+ *   chat:  everything else
+ *   brief: the daily brief (the news models, including the requests kept back for it)
  * The lane is picked with simple rules, so sorting costs no AI call.
  */
-import {
-  geminiProvider,
-  groqProvider,
-  workersAiProvider,
-  type AiBinding,
-  type FetchLike,
-  type Provider,
-} from "./llm";
+import { LlmError, geminiProvider, type FetchLike, type Provider } from "./llm";
+import { needsSearch } from "./search";
+import { addCalls, getCalls, type Store } from "./store";
 
-export type Lane = "light" | "heavy" | "brief";
+export type Lane = "news" | "chat" | "brief";
 
-export const DEFAULT_LANES: Record<Lane, string> = {
-  light: "gemini:gemini-3.5-flash-lite,workers-ai:@cf/qwen/qwen3-30b-a3b-fp8",
-  heavy:
-    "groq:openai/gpt-oss-120b,gemini:gemini-3.8-flash,workers-ai:@cf/openai/gpt-oss-120b,gemini:gemini-3.5-flash-lite",
-  brief: "gemini:gemini-3.8-flash,groq:openai/gpt-oss-120b,workers-ai:@cf/openai/gpt-oss-120b",
-};
-
-/** gemini-3.8-flash allows about 20 free requests a day; questions stop at 15 so the brief keeps its 2. */
-export const DEFAULT_CAPS = "gemini-3.8-flash=15";
-
-const RESEARCH_WORDS = [
-  "compare", "comparison", "versus", "vs", "pros and cons", "analyse", "analyze", "analysis", "explain why",
-  "why does", "why do", "why is", "how does", "how do", "step by step", "in detail", "detailed", "research",
-  "summarise", "summarize", "summary of", "impact", "implications", "should i", "difference between",
-  "deep dive", "breakdown", "break down", "evaluate", "review",
-];
-const RESEARCH_RE = new RegExp(`\\b(${RESEARCH_WORDS.map((w) => w.replace(/ /g, "\\s+")).join("|")})\\b`, "i");
-const LINK_RE = /https?:\/\/\S+/i;
-export const HEAVY_WORD_COUNT = 25;
+export const DEFAULT_NEWS_MODELS = "gemini-4-hydrogen,gemini-helium,gemini-3.8-flash";
+export const DEFAULT_CHAT_MODELS = "gemini-3.5-flash-lite";
 
 /** Free, instant lane choice for a question (no model call). */
-export function pickLane(question: string): "light" | "heavy" {
-  const words = question.trim().split(/\s+/).filter(Boolean).length;
-  const questionMarks = (question.match(/\?/g) ?? []).length;
-  if (RESEARCH_RE.test(question)) return "heavy";
-  if (words > HEAVY_WORD_COUNT) return "heavy";
-  if (questionMarks > 1) return "heavy";
-  if (LINK_RE.test(question)) return "heavy";
-  return "light";
-}
-
-export interface ProviderSpec {
-  kind: "gemini" | "groq" | "workers-ai";
-  model: string;
-}
-
-/** "gemini:gemini-3.5-flash-lite,groq:openai/gpt-oss-120b" -> specs. Unknown kinds are dropped. */
-export function parseSpecs(list: string): ProviderSpec[] {
-  return list
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => {
-      const i = s.indexOf(":");
-      return { kind: s.slice(0, i), model: s.slice(i + 1) } as ProviderSpec;
-    })
-    .filter((s) => (s.kind === "gemini" || s.kind === "groq" || s.kind === "workers-ai") && s.model.length > 0);
-}
-
-/** "gemini-3.8-flash=15,groq:openai/gpt-oss-120b=90" -> { model: cap }. */
-export function parseCaps(list: string): Record<string, number> {
-  const caps: Record<string, number> = {};
-  for (const part of list.split(",")) {
-    const [name, n] = part.split("=").map((x) => x.trim());
-    if (name && n && Number.isFinite(Number(n))) caps[name] = Number(n);
-  }
-  return caps;
+export function pickLane(question: string): "news" | "chat" {
+  return needsSearch(question) ? "news" : "chat";
 }
 
 export interface LaneEnv {
   GEMINI_API_KEY: string;
-  GROQ_API_KEY?: string;
-  AI?: AiBinding;
-  LIGHT_MODELS?: string;
-  HEAVY_MODELS?: string;
-  BRIEF_MODELS?: string;
-  MODEL_DAILY_CAPS?: string;
+  NEWS_MODELS?: string;
+  CHAT_MODELS?: string;
+  NEWS_DAILY_LIMIT?: string;
+  BRIEF_RESERVE?: string;
 }
 
-export function laneList(env: LaneEnv, lane: Lane): string {
-  const set = { light: env.LIGHT_MODELS, heavy: env.HEAVY_MODELS, brief: env.BRIEF_MODELS }[lane];
-  return set?.trim() || DEFAULT_LANES[lane];
+export function laneModels(env: LaneEnv, lane: Lane): string[] {
+  const set = lane === "chat" ? env.CHAT_MODELS : env.NEWS_MODELS;
+  return (set?.trim() || (lane === "chat" ? DEFAULT_CHAT_MODELS : DEFAULT_NEWS_MODELS))
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+}
+
+/** Calls a day each news model allows this lane. Only the brief may use the reserved ones. */
+export function laneLimit(env: LaneEnv, lane: Lane): number {
+  if (lane === "chat") return Infinity;
+  const limit = Number(env.NEWS_DAILY_LIMIT || "20");
+  return lane === "brief" ? limit : limit - Number(env.BRIEF_RESERVE || "2");
 }
 
 /**
- * The providers for a lane, in order. Providers without a key are skipped. In the light and
- * heavy lanes, a model that reached its daily cap is skipped too; the brief lane ignores caps,
- * because the caps exist to keep room for the brief.
+ * The providers for a lane, in order, leaving out models that are used up for the day.
+ * Every attempt is counted, answered or not, because Google counts it too.
  */
-export function providersForLane(
+export async function providersForLane(
   env: LaneEnv,
+  store: Store,
   lane: Lane,
-  callsToday: Record<string, number> = {},
+  now = new Date(),
   fetchImpl: FetchLike = fetch,
-): Provider[] {
-  const caps = parseCaps(env.MODEL_DAILY_CAPS ?? DEFAULT_CAPS);
-  const out: Provider[] = [];
-  for (const spec of parseSpecs(laneList(env, lane))) {
-    const cap = caps[spec.model];
-    if (lane !== "brief" && cap !== undefined && (callsToday[providerName(spec)] ?? 0) >= cap) continue;
-    if (spec.kind === "gemini" && env.GEMINI_API_KEY) out.push(geminiProvider(env.GEMINI_API_KEY, spec.model, fetchImpl));
-    if (spec.kind === "groq" && env.GROQ_API_KEY) out.push(groqProvider(env.GROQ_API_KEY, spec.model, fetchImpl));
-    if (spec.kind === "workers-ai" && env.AI) out.push(workersAiProvider(env.AI, spec.model));
-  }
-  return out;
-}
-
-/** The provider name as llm.ts reports it, so counts line up with caps. */
-export function providerName(spec: ProviderSpec): string {
-  if (spec.kind === "groq") return `groq:${spec.model}`;
-  if (spec.kind === "workers-ai") return `workers-ai:${spec.model}`;
-  return spec.model;
+): Promise<Provider[]> {
+  if (!env.GEMINI_API_KEY) return [];
+  const calls = await getCalls(store, now);
+  const limit = laneLimit(env, lane);
+  return laneModels(env, lane)
+    .filter((model) => (calls[model] ?? 0) < limit)
+    .map((model) => {
+      const inner = geminiProvider(env.GEMINI_API_KEY, model, fetchImpl);
+      return {
+        name: model,
+        async call(prompt, signal) {
+          await addCalls(store, now, model);
+          try {
+            return await inner.call(prompt, signal);
+          } catch (err) {
+            // Google says today's quota is gone: stop trying this model until it resets.
+            if (err instanceof LlmError && err.kind === "quota" && lane !== "chat") {
+              await addCalls(store, now, model, Number(env.NEWS_DAILY_LIMIT || "20"));
+            }
+            throw err;
+          }
+        },
+      };
+    });
 }
 
 /** A lane's model order as text, for /status and /health. */
 export function laneSummary(env: LaneEnv, lane: Lane): string {
-  return parseSpecs(laneList(env, lane))
-    .map((s) => providerName(s))
-    .join(" → ");
+  return laneModels(env, lane).join(" → ");
 }

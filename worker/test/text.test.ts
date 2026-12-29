@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldLeaveChat } from "../src/access";
+import { membershipAction } from "../src/access";
 import { needsSearch } from "../src/search";
 import { buildPrompt, errorLine, isStale, mentionsBot, splitMessage, stripMention } from "../src/text";
 
@@ -66,13 +66,14 @@ describe("buildPrompt", () => {
   });
 });
 
-describe("shouldLeaveChat", () => {
-  it("leaves when a non-owner adds the bot", () => {
-    expect(shouldLeaveChat("group", "left", "member", 2, 1)).toBe(true);
+describe("membershipAction", () => {
+  it("approves your groups and leaves other people's", () => {
+    expect(membershipAction("group", "left", "member", 1, 1)).toBe("approve");
+    expect(membershipAction("supergroup", "kicked", "administrator", 2, 1)).toBe("leave");
   });
-  it("stays when the owner adds it, or on a promotion", () => {
-    expect(shouldLeaveChat("supergroup", "left", "member", 1, 1)).toBe(false);
-    expect(shouldLeaveChat("group", "member", "administrator", 2, 1)).toBe(false);
-    expect(shouldLeaveChat("private", "left", "member", 2, 1)).toBe(false);
+  it("ignores promotions and private chats, and forgets removed groups", () => {
+    expect(membershipAction("group", "member", "administrator", 2, 1)).toBe("none");
+    expect(membershipAction("private", "left", "member", 2, 1)).toBe("none");
+    expect(membershipAction("group", "member", "kicked", 2, 1)).toBe("forget");
   });
 });

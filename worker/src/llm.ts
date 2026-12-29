@@ -24,8 +24,9 @@ export interface Provider {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export function classifyStatus(status: number): FailKind {
-  if (status === 429) return "quota";
+/** A 429 is a daily limit only when Google says so; otherwise it is the per-minute limit. */
+export function classifyStatus(status: number, body = ""): FailKind {
+  if (status === 429) return /per[ _-]?day/i.test(body) ? "quota" : "rate";
   if (status === 404) return "gone";
   if (status === 408 || status === 500 || status === 502 || status === 503 || status === 504) return "busy";
   if (status === 400 || status === 401 || status === 403) return "config";
@@ -35,14 +36,14 @@ export function classifyStatus(status: number): FailKind {
 async function failFromResponse(provider: string, res: Response): Promise<never> {
   let detail = "";
   try {
-    detail = (await res.text()).slice(0, 300);
+    detail = await res.text();
   } catch {
     /* ignore */
   }
-  throw new LlmError(classifyStatus(res.status), provider, `HTTP ${res.status}: ${detail}`, res.status);
+  throw new LlmError(classifyStatus(res.status, detail), provider, `HTTP ${res.status}: ${detail.slice(0, 300)}`, res.status);
 }
 
-const MAX_OUTPUT_TOKENS = 2048; // room for any thinking tokens plus a full answer
+const MAX_OUTPUT_TOKENS = 4096; // thinking tokens count against this too
 
 /** Google Gemini through the REST API. No Google Search tool: search is done by Tavily instead. */
 export function geminiProvider(apiKey: string, model: string, fetchImpl: FetchLike = fetch): Provider {
@@ -55,11 +56,6 @@ export function geminiProvider(apiKey: string, model: string, fetchImpl: FetchLi
         contents: [{ role: "user", parts: [{ text: prompt.user }] }],
         generationConfig: { temperature: 0.3, maxOutputTokens: prompt.maxTokens ?? MAX_OUTPUT_TOKENS },
       };
-      // 2.5 Flash and Pro think by default and the thinking uses up the output budget.
-      // Switch it off where the model allows it (2.5 Flash-Lite already has it off).
-      if (model.startsWith("gemini-2.5-flash") && !model.includes("lite")) {
-        (body.generationConfig as Record<string, unknown>).thinkingConfig = { thinkingBudget: 0 };
-      }
       const res = await fetchImpl(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
@@ -95,35 +91,6 @@ export function geminiText(data: GeminiResponse): string {
     .trim();
 }
 
-/** Groq's free tier, through its OpenAI-compatible API. */
-export function groqProvider(apiKey: string, model: string, fetchImpl: FetchLike = fetch): Provider {
-  const name = `groq:${model}`;
-  return {
-    name,
-    async call(prompt, signal) {
-      const res = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model,
-          temperature: 0.3,
-          max_completion_tokens: prompt.maxTokens ?? MAX_OUTPUT_TOKENS,
-          messages: [
-            { role: "system", content: prompt.system },
-            { role: "user", content: prompt.user },
-          ],
-        }),
-        signal,
-      });
-      if (!res.ok) await failFromResponse(name, res);
-      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      const text = (data.choices?.[0]?.message?.content ?? "").trim();
-      if (!text) throw new LlmError("empty", name, "empty answer");
-      return text;
-    },
-  };
-}
-
 export interface Failure {
   provider: string;
   kind: FailKind;
@@ -135,7 +102,7 @@ export type AskResult =
   | { ok: false; failures: Failure[]; ms: number };
 
 export interface AskOptions {
-  /** Total time for all attempts. Workers keeps background work alive for 30 s after replying to Telegram. */
+  /** Total time for all attempts. */
   totalMs?: number;
   /** Longest single attempt. */
   perAttemptMs?: number;
@@ -168,6 +135,7 @@ export async function askWithFallback(providers: Provider[], prompt: Prompt, opt
       const timer = setTimeout(() => controller.abort(), Math.min(perAttemptMs, remaining));
       try {
         const text = await provider.call(prompt, controller.signal);
+        if (prompt.accept && !prompt.accept(text)) throw new LlmError("empty", provider.name, "unreadable answer");
         return { ok: true, text, provider: provider.name, failures, ms: now() - start };
       } catch (err) {
         const f = toFailure(provider.name, err, controller.signal.aborted);
@@ -198,74 +166,7 @@ function toFailure(provider: string, err: unknown, aborted: boolean): Failure {
 export function overallKind(failures: Failure[]): FailKind {
   if (!failures.length) return "other";
   if (failures.every((f) => f.kind === "quota")) return "quota";
+  if (failures.some((f) => f.kind === "rate")) return "rate";
   const last = failures[failures.length - 1];
   return last ? last.kind : "other";
-}
-
-/** Cloudflare's own Workers AI: no key or extra account, 10,000 free Neurons a day on the free plan. */
-export interface AiBinding {
-  run(model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
-}
-
-export function workersAiProvider(ai: AiBinding, model: string): Provider {
-  const name = `workers-ai:${model}`;
-  return {
-    name,
-    async call(prompt, signal) {
-      let out: unknown;
-      try {
-        out = await Promise.race([
-          ai.run(
-            model,
-            // gpt-oss models on Workers AI take the Responses API shape; the others take chat messages.
-            model.includes("gpt-oss")
-              ? { instructions: prompt.system, input: prompt.user, max_output_tokens: prompt.maxTokens ?? 1024 }
-              : {
-                  messages: [
-                    { role: "system", content: prompt.system },
-                    { role: "user", content: prompt.user },
-                  ],
-                  max_tokens: prompt.maxTokens ?? 1024,
-                  temperature: 0.3,
-                },
-          ),
-          new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))),
-        ]);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (signal.aborted) throw err;
-        // The free daily Neuron allowance is used up, or the model is unknown.
-        if (/neuron|limit|quota|capacity|429/i.test(msg)) throw new LlmError("quota", name, msg);
-        if (/not found|no such model|invalid model/i.test(msg)) throw new LlmError("gone", name, msg);
-        throw new LlmError("other", name, msg);
-      }
-      const text = workersAiText(out);
-      if (!text) throw new LlmError("empty", name, "empty answer");
-      return text;
-    },
-  };
-}
-
-/**
- * Workers AI models answer as { response }, in the OpenAI chat format, or (gpt-oss) in the
- * Responses API format. Drop any <think> block.
- */
-export function workersAiText(out: unknown): string {
-  const o = out as {
-    response?: unknown;
-    choices?: { message?: { content?: string } }[];
-    output?: { type?: string; content?: { type?: string; text?: string }[] }[];
-  };
-  let raw = "";
-  if (typeof o?.response === "string") raw = o.response;
-  else if (o?.choices?.[0]?.message?.content) raw = o.choices[0].message.content;
-  else if (Array.isArray(o?.output)) {
-    raw = o.output
-      .filter((item) => item.type === "message")
-      .flatMap((item) => item.content ?? [])
-      .filter((c) => c.type === "output_text" && typeof c.text === "string")
-      .map((c) => c.text)
-      .join("");
-  }
-  return raw.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
