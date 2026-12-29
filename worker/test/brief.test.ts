@@ -15,7 +15,7 @@ import {
 import worker from "../src/index";
 import { splitSections, visibleLength } from "../src/text";
 import { fakeArticle, fakeAtom, fakeRss } from "./fixtures";
-import { GROUP, OWNER, alarms, approve, cron, message, send, textsTo, world, type World } from "./harness";
+import { GROUP, OWNER, alarms, approve, cron, message, rss, send, textsTo, world, type World } from "./harness";
 
 describe("parseFeed", () => {
   it("reads RSS items with CDATA, links and dates", () => {
@@ -203,6 +203,33 @@ describe("daily brief runs", () => {
     expect(post?.body.text).toMatch(/^☀️ <b>Daily Brief · /);
     expect(post?.body.text).toContain("STI 101.00 (+1.00%)");
     expect(post?.body.text).toContain('<a href="https://news.example/search">news.example</a>');
+  });
+
+  it("still has a story the feed has since dropped", async () => {
+    w.feeds.CNA = rss([{ title: "Tankers struck while transiting Hormuz", link: "https://news.example/tankers", ageMin: 600 }]);
+    await cron(w, "*/15 * * * *");
+    w.feeds.CNA = rss([{ title: "Newer story about something else entirely", link: "https://news.example/newer" }]);
+    w.gemini.length = 0;
+    await cron(w, "30 23 * * *");
+    expect(w.gemini[0]?.user).toMatch(/Tankers struck while transiting Hormuz .*10h old/);
+  });
+
+  it("leaves out what yesterday's brief linked to, but not what a test linked to", async () => {
+    const picker = () => w.gemini.find((g) => g.user.includes('"searches"'))?.user ?? "";
+    await cron(w, "0 0 * * *");
+    const links = [...(textsTo(w, GROUP)[0] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    const first = picker().match(/^c\d+\. (.+?) \|/m)?.[1] as string;
+    expect(links.length).toBeGreaterThan(0);
+
+    w.gemini.length = 0;
+    await cron(w, "30 23 * * *"); // same day: nothing is left out
+    expect(picker()).toContain(first);
+
+    w.gemini.length = 0;
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 24 * 3600_000 });
+    await cron(w, "30 23 * * *");
+    vi.useRealTimers();
+    expect(picker()).not.toContain(`. ${first} |`);
   });
 
   it("sends each day's brief only once, building it if the 7:30 run was missed", async () => {
