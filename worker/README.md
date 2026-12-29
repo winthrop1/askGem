@@ -1,6 +1,6 @@
 # askGem 2 on Cloudflare Workers
 
-A Telegram group assistant on Cloudflare's free plan, using free Gemini models. It answers @mentions, posts a daily news brief at 8 am Singapore time, and sends breaking news as it happens. The Python bot in the repository root is unchanged.
+A Telegram group assistant on Cloudflare's free plan, using free Gemini models. It speaks as Señor Alpaca (the character is in `src/text.ts`). It answers @mentions, posts a daily news brief at 8 am Singapore time, and sends breaking news as it happens. The Python bot in the repository root is unchanged.
 
 **Not yet tried against the real services.** The tests fake Gemini, Telegram, Tavily and the news sites. Use a test bot first (see Setup).
 

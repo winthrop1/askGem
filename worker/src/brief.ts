@@ -8,7 +8,7 @@
  * didn't give it or change a number in the price list. The brief fits one Telegram message.
  * If the model calls fail, the most-covered headlines are posted instead.
  */
-import { BRIEFING_STANDARD, SECTION_RULE } from "./text";
+import { BRIEFING_STANDARD, SECTION_RULE, SIGN_OFF, closing, greeting } from "./text";
 import type { FetchLike } from "./llm";
 import { escapeHtml } from "./market";
 import type { SearchResult } from "./text";
@@ -547,6 +547,9 @@ export function buildWritingPrompt(
       'Never a general line such as "important for markets".\n' +
       "- Watch: every coming date named in the stories or search results, soonest first.\n" +
       "- Always write the explainer.\n" +
+      "- theme is spoken by Señor Alpaca, a dry, precise alpaca adviser to the president: one sentence, no greeting " +
+      "(one is added) and no sign-off. It may start \"Ears up, Chief.\" for big news that is not about deaths or disaster.\n" +
+      '- Begin each watch text with a short codename, such as "Operation Fed Minutes:". Keep every other item straight.\n' +
       "- Use only facts given below. Never invent numbers, dates or quotes.\n" +
       "- If a claim comes from one side (a government, a company), say who claims it.\n" +
       "- Watch items only for dates the stories name.\n" +
@@ -627,8 +630,9 @@ function links(item: Item | undefined, max = 2): string {
     .join(" · ");
 }
 
-function compose(d: Draft, items: Map<string, Item>, marketLines: string[], date: string, pricesAt?: string): string {
-  const sections: string[] = [`☀️ <b>Daily Brief · ${escapeHtml(date)}</b>${d.theme ? `\n\n${escapeHtml(d.theme)}` : ""}`];
+function compose(d: Draft, items: Map<string, Item>, marketLines: string[], date: string, pricesAt?: string, now = new Date()): string {
+  const opening = [greeting(now), d.theme].filter(Boolean).join(" ");
+  const sections: string[] = [`☀️ <b>Daily Brief · ${escapeHtml(date)}</b>\n\n${escapeHtml(opening)}`];
   const top = d.top.map((l, i) =>
     [
       `${NUMBERS[i]} <b>${escapeHtml(l.head ?? "")}</b>`,
@@ -660,6 +664,7 @@ function compose(d: Draft, items: Map<string, Item>, marketLines: string[], date
   if (d.explainer) {
     sections.push(`💡 <b>EXPLAINER: ${escapeHtml(d.explainer.title)}</b>\n${escapeHtml(d.explainer.text)}`);
   }
+  sections.push(escapeHtml(closing(now)));
   return sections.join(`\n\n${SECTION_RULE}\n\n`);
 }
 
@@ -681,6 +686,7 @@ export function fallbackBrief(clusters: Cluster[], date: string, marketLines: st
     lines.push(c.links[0] ? `${i + 1}. <a href="${escapeHtml(c.links[0][1])}">${title}</a>` : `${i + 1}. ${title}`);
   });
   if (marketLines.length) lines.push("", ...marketLines.map((m) => `• ${escapeHtml(m)}`));
+  lines.push("", SIGN_OFF);
   return lines.join("\n");
 }
 

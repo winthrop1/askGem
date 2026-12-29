@@ -135,6 +135,8 @@ describe("layout", () => {
     expect(out).toContain("Visa &amp; Mastercard");
     expect(out).not.toContain("&amp;amp;");
     expect(out).not.toContain("made-up.example");
+    expect(out).toMatch(/(Good (morning|afternoon|evening)|Buenos días), .+\. Rates lead today\./);
+    expect(out.endsWith("Charlie November Mike, out.")).toBe(true);
   });
 
   it("cuts nothing from a long brief, and splits it between sections", () => {
