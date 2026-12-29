@@ -42,7 +42,7 @@ CNA, Business Times, BBC World, BBC Business, the US Federal Reserve, Finextra a
 | Command | Who |
 | --- | --- |
 | @mention or reply, /deep, /quick, /brief, /marketsummary, /status, /start | Anyone in an approved group |
-| /approve (in a group), /health, /profile (private chat) | Only you |
+| /approve (in a group), /health, /profile and /briefnow (private chat) | Only you |
 
 `/profile` shows your news profile; `/profile <text>` saves it. Without one, an example profile is used.
 
@@ -72,7 +72,7 @@ You need Node.js 22, a free Cloudflare account, keys from Google AI Studio and T
    TELEGRAM_BOT_TOKEN=... WEBHOOK_SECRET=... WORKER_URL=https://askgem.<you>.workers.dev npm run set-webhook
    ```
 5. Send the bot /start in a private chat, then /profile with your profile.
-6. Try the brief now:
+6. Try the brief now: send the bot `/briefnow` in your private chat. It builds a fresh brief and posts it to the news chat, and the 8 am brief still goes out. Or from a terminal:
    ```
    curl -X POST -H "Authorization: Bearer $BRIEF_TOKEN" https://askgem.<you>.workers.dev/llm/brief/run
    ```

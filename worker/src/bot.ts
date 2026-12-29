@@ -11,7 +11,7 @@ import { laneSummary, pickLane, providersForLane } from "./lanes";
 import { askWithFallback, overallKind, type AskResult, type Failure } from "./llm";
 import { buildMarketSummary } from "./market";
 import { needsSearch, tavilySearch } from "./search";
-import { openStore } from "./state";
+import { openStore, stateStub } from "./state";
 import {
   addUsage,
   dayKey,
@@ -64,6 +64,7 @@ const START_TEXT = (username: string) =>
     "  /status        - Which models each kind of question uses",
     "  /marketsummary - Today's global market summary",
     "  /brief         - Today's daily brief (posted every day at 8 am)",
+    "  /briefnow      - Owner only, private chat: build and send a test brief",
     "  /health        - Owner only: today's usage and errors",
     "  /approve       - Owner only: let me work in this group",
     "  /profile       - Owner only, private chat: see or set your news profile",
@@ -191,6 +192,16 @@ function register(bot: Bot, env: Env): void {
     }
     if (last.day !== dayKey(new Date())) await ctx.reply(`Today's brief comes out at 8 am. Here's the one from ${last.day}:`);
     await sendHtml(ctx.api, ctx.chat!.id, last.html);
+  });
+
+  bot.command("briefnow", async (ctx) => {
+    if (ctx.from?.id !== owner || ctx.chat.type !== "private") return;
+    await ctx.reply("Building a test brief. This can take a few minutes.");
+    try {
+      await stateStub(env).briefNow();
+    } catch (err) {
+      await ctx.reply(`The test brief failed. ${describe(err)}`);
+    }
   });
 
   bot.command("health", async (ctx) => {
