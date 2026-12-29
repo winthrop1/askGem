@@ -33,7 +33,7 @@ A story is sent only if all of these hold:
 
 Separately, a daily move of 3% in the STI or S&P 500, or 5% in Brent, is sent straight from Yahoo's price data.
 
-A free Worker may make only 50 web requests in one run, so the brief is built in separate runs: pick the stories, read the articles, search, then write. Posting is another.
+The 15-minute check saves the stories it reads for 36 hours, because feeds drop older items within hours; the brief picks from those too, and skips events the previous day's brief linked to. A free Worker may make only 50 web requests in one run, so the brief is built in separate runs: pick the stories, read the articles, search, then write. Posting is another.
 
 ## News sources
 

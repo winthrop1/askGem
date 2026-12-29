@@ -17,6 +17,9 @@ import {
   parseJson,
   titleWords,
   type Story,
+  SEEN_KEY,
+  mergeSeen,
+  type SeenStory,
 } from "./brief";
 import { newsChat, type Env } from "./env";
 import { providersForLane } from "./lanes";
@@ -204,6 +207,14 @@ export async function checkBreaking(
   let count = await priceMoves(env, store, now, fetchImpl);
 
   const feeds = await Promise.all(FEEDS.map(([source, url]) => fetchFeed(source, url, fetchImpl)));
+  // Kept for the morning brief. A failure here must not stop the alerts.
+  try {
+    const saved = ((await store.get(SEEN_KEY, "json")) as SeenStory[] | null) ?? [];
+    const seen = mergeSeen(saved, feeds.flat(), now.getTime());
+    await store.put(SEEN_KEY, JSON.stringify(seen), { expirationTtl: 2 * DAY });
+  } catch (err) {
+    console.error("could not save the stories", err);
+  }
   const cutoff = now.getTime() - MAX_ALERT_AGE_HOURS * HOUR * 1000;
   // Undated stories are left to the morning brief: their age can't be checked.
   const stories = dropLeftOut(feeds.flat().filter((s) => s.published !== null && s.published >= cutoff));

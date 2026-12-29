@@ -3,6 +3,9 @@ import { alertsFor, HOUR } from "./alerts";
 import {
   EXAMPLE_PROFILE,
   HEADLINE_SEARCHES,
+  SEEN_KEY,
+  linkedIn,
+  type SeenStory,
   briefDate,
   collectClusters,
   composeBrief,
@@ -82,6 +85,12 @@ interface Work {
   extra: Item[];
 }
 
+/** What the last 8 am brief linked to, unless that was today's. */
+async function shownBefore(store: Store, now: Date): Promise<string[]> {
+  const last = (await store.get("brief:shown", "json")) as { day: string; links: string[] } | null;
+  return last && last.day !== dayKey(now) ? last.links : [];
+}
+
 async function profileOf(store: Store): Promise<string> {
   return ((await store.get("brief:profile")) ?? "").trim() || EXAMPLE_PROFILE;
 }
@@ -124,6 +133,10 @@ export async function briefStep(
         ? ({ query, topic, time_range }) =>
             tavilySearch(key, query, AbortSignal.timeout(8_000), 8, fetchImpl, undefined, { topic, time_range })
         : undefined,
+      {
+        saved: ((await store.get(SEEN_KEY, "json")) as SeenStory[] | null) ?? [],
+        shown: await shownBefore(store, now),
+      },
     );
     if (key) await addUsage(store, now, { briefSearches: HEADLINE_SEARCHES.length });
     console.log("brief sources", JSON.stringify(perSource), "stories after grouping", clusters.length);
@@ -226,6 +239,10 @@ export async function postBrief(
     const bot = await telegram(env);
     await sendHtml(bot.api, newsChat(env), draft.html);
     await store.put("brief:last", JSON.stringify({ day, html: draft.html }), { expirationTtl: 3 * 86400 });
+    // A forced post is a test, so its stories can still go in the real brief.
+    if (!opts.force && draft.usedAi) {
+      await store.put("brief:shown", JSON.stringify({ day, links: linkedIn(draft.html) }), { expirationTtl: 2 * 86400 });
+    }
     if (!draft.usedAi) {
       const text = `Today's brief went out as headlines only: ${draft.note ?? "the AI step failed"}.`;
       await warnOwner(env, store, [{ key: "brief", text, cooldown: 20 * HOUR }]);

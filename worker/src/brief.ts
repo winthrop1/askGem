@@ -38,7 +38,7 @@ export type Section = (typeof SECTIONS)[number];
 
 export const MAX_STORY_AGE_HOURS = 36;
 /** Every story of a normal day fits, so none is dropped before the model has seen it. */
-export const MAX_CLUSTERS_TO_SCORE = 250;
+export const MAX_CLUSTERS_TO_SCORE = 600;
 export const TOP_N = 5;
 export const PER_SECTION = 4;
 const ARTICLE_CHARS = 2500;
@@ -227,6 +227,41 @@ export async function collectStories(newsdataKey: string | undefined, fetchImpl:
 }
 
 // ---------------------------------------------------------------------------
+// Remembering
+// ---------------------------------------------------------------------------
+
+/**
+ * Feeds only list their newest few stories (some cover just hours), so the 15-minute check saves
+ * what it sees and the brief picks from all of it.
+ */
+export const SEEN_KEY = "news:seen";
+/** Keeps the saved value well under the 2 MB a Durable Object can store in one entry. */
+export const MAX_SEEN = 1500;
+
+export interface SeenStory extends Story {
+  seen: number; // when first seen, ms since epoch
+}
+
+/** Add newly read stories to the saved ones, dropping those older than the brief looks back. Pure. */
+export function mergeSeen(saved: SeenStory[], fresh: Story[], now: number): SeenStory[] {
+  const byLink = new Map(saved.map((s) => [s.link || s.title, s]));
+  for (const s of fresh) {
+    const key = s.link || s.title;
+    byLink.set(key, { ...s, seen: byLink.get(key)?.seen ?? now });
+  }
+  const cutoff = now - MAX_STORY_AGE_HOURS * 3600_000;
+  return [...byLink.values()]
+    .filter((s) => (s.published ?? s.seen) >= cutoff)
+    .sort((a, b) => (b.published ?? b.seen) - (a.published ?? a.seen))
+    .slice(0, MAX_SEEN);
+}
+
+/** The web addresses a brief linked to. Pure. */
+export function linkedIn(html: string): string[] {
+  return [...html.matchAll(/href="([^"]+)"/g)].map((m) => decodeEntities(m[1] ?? ""));
+}
+
+// ---------------------------------------------------------------------------
 // Grouping
 // ---------------------------------------------------------------------------
 
@@ -370,9 +405,10 @@ export function parseJson(text: string): Record<string, unknown> | null {
 const rows = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
 
-export function buildPickPrompt(profile: string, clusters: Cluster[], maxSearches: number, today: string) {
+export function buildPickPrompt(profile: string, clusters: Cluster[], maxSearches: number, today: string, now = Date.now()) {
+  const age = (t: number | null) => (t === null ? "" : ` | ${Math.max(0, Math.round((now - t) / 3600_000))}h old`);
   const lines = clusters.map(
-    (c) => `c${c.id}. ${c.title} | ${c.summary.slice(0, 200)} | ${c.sources.join(", ")}`,
+    (c) => `c${c.id}. ${c.title} | ${c.summary.slice(0, 200)} | ${c.sources.join(", ")}${age(c.newest)}`,
   );
   return {
     system: `${BRIEFING_STANDARD}\n\nYou are the chief of staff deciding what reaches one person's daily brief. You reply with JSON only.`,
@@ -691,6 +727,7 @@ export async function collectClusters(
   now: Date,
   fetchImpl: FetchLike = fetch,
   search?: (s: (typeof HEADLINE_SEARCHES)[number]) => Promise<SearchResult[]>,
+  earlier: { saved?: Story[]; shown?: string[] } = {},
 ): Promise<Collected> {
   const [{ stories, perSource }, found] = await Promise.all([
     collectStories(newsdataKey, fetchImpl),
@@ -700,7 +737,15 @@ export async function collectClusters(
     if (!/^https?:\/\//.test(r.url)) continue;
     stories.push({ title: r.title, summary: r.content.slice(0, 400), link: r.url, source: hostName(r.url), published: null });
   }
-  return { clusters: capClusters(groupStories(dropLeftOut(dropOld(stories, now.getTime())))), perSource };
+  // What the feeds list now, plus what they listed earlier and have since dropped.
+  const listed = new Set(stories.map((x) => x.link || x.title));
+  stories.push(...(earlier.saved ?? []).filter((x) => !listed.has(x.link || x.title)));
+  // Events already linked in an earlier day's brief are not told again.
+  const shown = new Set(earlier.shown ?? []);
+  const clusters = groupStories(dropLeftOut(dropOld(stories, now.getTime()))).filter(
+    (c) => !c.links.some(([, url]) => shown.has(url)),
+  );
+  return { clusters: capClusters(clusters), perSource };
 }
 
 // The brief is made in stages so that each can run on its own: a free Worker may make only 50 web
