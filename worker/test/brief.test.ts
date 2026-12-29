@@ -9,11 +9,11 @@ import {
   parseFeed,
   parsePicks,
   renderBrief,
-  visibleLength,
   type Draft,
   type Item,
 } from "../src/brief";
 import worker from "../src/index";
+import { splitSections, visibleLength } from "../src/text";
 import { fakeArticle, fakeAtom, fakeRss } from "./fixtures";
 import { GROUP, OWNER, alarms, approve, cron, message, send, textsTo, world, type World } from "./harness";
 
@@ -137,10 +137,16 @@ describe("layout", () => {
     expect(out).not.toContain("made-up.example");
   });
 
-  it("trims to fit one Telegram message, keeping the top five", () => {
-    const out = renderBrief(parseDraft(written(8), items)!, items, ["STI 1"], "Tue");
-    expect(visibleLength(out)).toBeLessThanOrEqual(4096);
-    expect(out).toContain("Head 4");
+  it("cuts nothing from a long brief, and splits it between sections", () => {
+    const long = parseDraft(written(8), items)!;
+    for (const l of [...long.world, ...long.finance, ...long.payments, ...long.singapore]) l.text += " word".repeat(60);
+    const out = renderBrief(long, items, ["STI 1"], "Tue", "07:30 SGT");
+    const parts = splitSections(out);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(visibleLength(p)).toBeLessThanOrEqual(4096);
+    const all = parts.join("\n\n━━━━━━━━━━━━\n\n");
+    expect(all).toBe(out);
+    for (const expected of ["Head 4", "Fact 13", "EXPLAINER", "latest as at 07:30 SGT"]) expect(all).toContain(expected);
   });
 
   it("falls back to linked headlines", () => {
@@ -185,7 +191,9 @@ describe("daily brief runs", () => {
     expect(textsTo(w, GROUP)).toHaveLength(0);
     // The writer saw article text and official search results; scam stories never reached the picker.
     expect(w.gemini[1]?.user).toContain("Paragraph 0: the central bank");
-    expect(w.searches[0]?.include_domains).toContain("mas.gov.sg");
+    expect(w.searches.flatMap((s) => s.include_domains ?? [])).toContain("mas.gov.sg");
+    // The headline searches run first, and what they find can be picked.
+    expect(w.gemini[0]?.user).toContain("Search hit");
     expect(w.gemini[0]?.user.split("--- Stories ---")[1]).not.toMatch(/scam/i);
 
     await cron(w, "0 0 * * *");
@@ -221,7 +229,7 @@ describe("daily brief runs", () => {
     };
     const runs = await cron(w, "30 23 * * *");
     expect(runs).toHaveLength(4); // pick, read, search, write
-    expect(w.searches).toHaveLength(10);
+    expect(w.searches).toHaveLength(13); // 3 for headlines, 10 chosen by the model
     expect(Math.max(...runs)).toBeLessThanOrEqual(40);
     expect(runs[1]).toBeGreaterThan(6); // every picked article is read, not the first six
   });

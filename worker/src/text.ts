@@ -82,6 +82,29 @@ export function splitMessage(text: string, limit = TELEGRAM_LIMIT): string[] {
   return parts;
 }
 
+export const SECTION_RULE = "━━━━━━━━━━━━";
+
+/** Length as Telegram counts it: after the formatting tags and entities are read. */
+export function visibleLength(html: string): number {
+  return html.replace(/<[^>]+>/g, "").replace(/&(amp|lt|gt|quot);/g, "&").length;
+}
+
+/** Pack whole sections into as few Telegram messages as will hold them. Tags never cross a section. */
+export function splitSections(html: string, limit = TELEGRAM_LIMIT): string[] {
+  const gap = `\n\n${SECTION_RULE}\n\n`;
+  const messages: string[] = [];
+  let current = "";
+  for (const section of html.split(gap)) {
+    const joined = current ? current + gap + section : section;
+    if (current && visibleLength(joined) > limit) {
+      messages.push(current);
+      current = section;
+    } else current = joined;
+  }
+  if (current) messages.push(current);
+  return messages;
+}
+
 export interface SearchResult {
   title: string;
   url: string;

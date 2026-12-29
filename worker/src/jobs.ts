@@ -2,6 +2,7 @@
 import { alertsFor, HOUR } from "./alerts";
 import {
   EXAMPLE_PROFILE,
+  HEADLINE_SEARCHES,
   briefDate,
   collectClusters,
   composeBrief,
@@ -115,7 +116,17 @@ export async function briefStep(
   if (step === "pick") {
     const now = opts.now ?? new Date();
     const date = briefDate(now);
-    const { clusters, perSource } = await collectClusters(env.NEWSDATA_API_KEY, now, fetchImpl);
+    const { clusters, perSource } = await collectClusters(
+      env.NEWSDATA_API_KEY,
+      now,
+      fetchImpl,
+      key
+        ? ({ query, topic, time_range }) =>
+            tavilySearch(key, query, AbortSignal.timeout(8_000), 8, fetchImpl, undefined, { topic, time_range })
+        : undefined,
+    );
+    if (key) await addUsage(store, now, { briefSearches: HEADLINE_SEARCHES.length });
+    console.log("brief sources", JSON.stringify(perSource), "stories after grouping", clusters.length);
     const dead = Object.entries(perSource)
       .filter(([, n]) => n === 0)
       .map(([name]) => name);
@@ -177,6 +188,7 @@ export async function briefStep(
     articles: new Map(work.articles),
     extra: work.extra,
     marketLines: await marketLines(env, fetchImpl).catch(() => [] as string[]),
+    pricesAt: new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit" }) + " SGT",
     date: briefDate(now),
   });
   await saveDraft(store, now, brief.html, brief.usedAi, brief.note);

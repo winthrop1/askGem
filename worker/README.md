@@ -9,7 +9,7 @@ A Telegram group assistant on Cloudflare's free plan, using free Gemini models. 
 | | |
 | --- | --- |
 | Questions | Queued, then answered within 60 seconds or told why not |
-| Daily brief | Built from 7:30, posted at 8:00: top 5, world, markets, finance and economics, payments and AI, Singapore, watch list, explainer. One message |
+| Daily brief | Built from 7:30, posted at 8:00: top 5, world, markets, finance and economics, payments and AI, Singapore, watch list, explainer. One message, or two when it runs long |
 | Breaking news | Checked every 15 minutes, day and night. Sent at 9/10 or more |
 | Access | Groups you add it to, or approve with /approve. It leaves groups other people add it to |
 
@@ -37,7 +37,7 @@ A free Worker may make only 50 web requests in one run, so the brief is built in
 
 ## News sources
 
-CNA, Business Times, BBC World, BBC Business, the US Federal Reserve, Finextra and TechCrunch (RSS); Newsdata.io headlines (brief only, 12 hours late); up to 10 Tavily searches per brief, including official Singapore sites; prices from Yahoo Finance and CoinGecko. Scam stories are always left out. You get a private message if a feed returns nothing.
+CNA, Business Times, BBC World, BBC Business, the US Federal Reserve, Finextra and TechCrunch (RSS); Newsdata.io headlines (brief only, 12 hours late); up to 13 Tavily searches per brief, including official Singapore sites; prices from Yahoo Finance and CoinGecko. Scam stories are always left out. You get a private message if a feed returns nothing.
 
 ## Commands
 
