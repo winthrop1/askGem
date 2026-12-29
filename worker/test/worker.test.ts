@@ -101,10 +101,12 @@ describe("answering", () => {
     expect(textsTo(w, GROUP)).toEqual(["See https://news.example/search and today"]);
   });
 
-  it("/deep and /quick choose the models", async () => {
+  it("/deep, /ask and /quick choose the models", async () => {
     await send(w, message("/deep what is an API?"));
     await send(w, message("/quick latest news?"));
     expect(w.gemini.map((g) => g.model)).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+    await send(w, message("/ask latest news?"));
+    expect(w.gemini.at(-1)?.model).toBe("gemini-3.5-flash-lite");
   });
 
   it("moves on when a model is out for the day, stops asking it, and tells the owner once", async () => {

@@ -56,8 +56,8 @@ const START_TEXT = (username: string) =>
     "  Or reply to one of my messages.",
     "",
     "News and current-events questions go to bigger models. You can choose:",
+    "  /ask your question   - use the fast model",
     "  /deep your question  - use the bigger models",
-    "  /quick your question - use the fast model",
     "",
     "Other commands:",
     "  /start         - This welcome message",
@@ -142,7 +142,7 @@ function register(bot: Bot, env: Env): void {
       `Daily brief: ${laneSummary(env, "brief")}`,
       "",
       "Each list is tried in order; the next model answers if one fails.",
-      "Start a question with /deep or /quick to choose yourself.",
+      "Start a question with /ask (fast) or /deep (bigger models) to choose yourself.",
     ].join("\n");
 
   bot.command(["status", "model"], async (ctx) => {
@@ -153,6 +153,7 @@ function register(bot: Bot, env: Env): void {
   for (const [command, lane] of [
     ["deep", "news"],
     ["quick", "chat"],
+    ["ask", "chat"],
   ] as const) {
     bot.command(command, async (ctx) => {
       if (!ctx.message || !(await allowed(ctx))) return;

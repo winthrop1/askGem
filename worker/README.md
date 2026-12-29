@@ -41,7 +41,7 @@ CNA, Business Times, BBC World, BBC Business, the US Federal Reserve, Finextra a
 
 | Command | Who |
 | --- | --- |
-| @mention or reply, /deep, /quick, /brief, /marketsummary, /status, /start | Anyone in an approved group |
+| @mention or reply, /ask, /deep, /quick, /brief, /marketsummary, /status, /start | Anyone in an approved group |
 | /approve (in a group), /health, /profile and /briefnow (private chat) | Only you |
 
 `/profile` shows your news profile; `/profile <text>` saves it. Without one, an example profile is used.
