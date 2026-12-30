@@ -51,15 +51,27 @@ function timeoutSignal(ms: number): AbortSignal {
 export function parseYahooChart(data: unknown): Quote | null {
   const result = (
     data as {
-      chart?: { result?: { timestamp?: number[]; indicators?: { quote?: { close?: (number | null)[] }[] } }[] };
+      chart?: {
+        result?: {
+          meta?: { regularMarketPrice?: number; regularMarketTime?: number; gmtoffset?: number };
+          timestamp?: number[];
+          indicators?: { quote?: { close?: (number | null)[] }[] };
+        }[];
+      };
     }
   )?.chart?.result?.[0];
   const all = result?.indicators?.quote?.[0]?.close ?? [];
   const closes = all.filter((c): c is number => typeof c === "number");
-  if (closes.length < 2) return null;
-  const latest = closes[closes.length - 1] as number;
-  const prev = closes[closes.length - 2] as number;
-  const stamp = result?.timestamp?.[all.lastIndexOf(latest)];
+  let latest = closes[closes.length - 1];
+  let prev = closes[closes.length - 2];
+  let stamp = latest === undefined ? undefined : result?.timestamp?.[all.lastIndexOf(latest)];
+  // Yahoo can leave a finished day's close empty for hours. Its latest price is then the newer figure.
+  const { regularMarketPrice: price, regularMarketTime: at, gmtoffset = 0 } = result?.meta ?? {};
+  const day = (t: number) => Math.floor((t + gmtoffset) / 86400);
+  if (typeof price === "number" && at && stamp && day(at) > day(stamp)) {
+    [prev, latest, stamp] = [latest, price, at];
+  }
+  if (latest === undefined || prev === undefined) return null;
   return { close: latest, changePct: ((latest - prev) / prev) * 100, ...(stamp ? { at: stamp * 1000 } : {}) };
 }
 

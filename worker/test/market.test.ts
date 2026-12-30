@@ -9,6 +9,23 @@ describe("parseYahooChart", () => {
     expect(q?.close).toBe(101);
     expect(q?.changePct).toBeCloseTo(-0.98, 2);
   });
+  it("uses the latest price when the day's close is still empty", () => {
+    const day = 86400;
+    const chart = (at: number) => ({
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: 110, regularMarketTime: at, gmtoffset: 28800 },
+            timestamp: [day, 2 * day, 3 * day],
+            indicators: { quote: [{ close: [90, 100, null] }] },
+          },
+        ],
+      },
+    });
+    expect(parseYahooChart(chart(3 * day + 3600))).toEqual({ close: 110, changePct: 10, at: (3 * day + 3600) * 1000 });
+    // A price from the same day as the last close adds nothing.
+    expect(parseYahooChart(chart(2 * day + 3600))?.close).toBe(100);
+  });
   it("returns null with too little data", () => {
     expect(parseYahooChart({ chart: { result: [] } })).toBeNull();
   });

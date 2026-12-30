@@ -675,7 +675,10 @@ export function renderBrief(draft: Draft, items: Map<string, Item>, marketLines:
 
 /** Headlines only, ranked by coverage, for when no model answers. Pure. */
 export function fallbackBrief(clusters: Cluster[], date: string, marketLines: string[] = [], n = 8): string {
-  const ranked = [...clusters].sort((a, b) => b.hint - a.hint).slice(0, n);
+  // By how many outlets ran it, then newest. No extra weight for official sites, whose notices are often minor.
+  const ranked = [...clusters]
+    .sort((a, b) => b.sources.length - a.sources.length || (b.newest ?? 0) - (a.newest ?? 0))
+    .slice(0, n);
   const lines = [
     `☀️ <b>Daily Brief · ${escapeHtml(date)}</b>`,
     "",
