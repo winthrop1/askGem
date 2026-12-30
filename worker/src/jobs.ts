@@ -98,7 +98,7 @@ async function profileOf(store: Store): Promise<string> {
 function asker(env: Env, store: Store, now: Date, fetchImpl: typeof fetch): AskFn {
   return async (prompt) => {
     const providers = await providersForLane(env, store, "brief", now, fetchImpl);
-    const result = await // Room for all three big models to run slow and the small one still to get its turn.
+    // Room for all three big models to run slow and the small one still to get its turn.
     // An alarm run may last 15 minutes.
     const result = await askWithFallback(providers, prompt, { totalMs: 480_000, perAttemptMs: 120_000 });
     await warnOwner(env, store, alertsFor(result.failures, true));
